@@ -280,9 +280,14 @@ object TabulationEngine {
                         if (result.failedCount == 0) {
                             val itGpa = it.gpa ?: 0.0
                             val resultGpa = result.gpa ?: 0.0
-                            (itGpa > resultGpa) || (itGpa == resultGpa && it.grandTotal > result.grandTotal)
+                            if (itGpa > resultGpa) true
+                            else if (itGpa == resultGpa && it.grandTotal > result.grandTotal) true
+                            else if (itGpa == resultGpa && it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
+                            else false
                         } else {
-                            it.grandTotal > result.grandTotal
+                            if (it.grandTotal > result.grandTotal) true
+                            else if (it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
+                            else false
                         }
                     } else {
                         false
@@ -577,9 +582,14 @@ object TabulationEngine {
                         if (result.failedCount == 0) {
                             val itGpa = it.gpa ?: 0.0
                             val resultGpa = result.gpa ?: 0.0
-                            (itGpa > resultGpa) || (itGpa == resultGpa && it.grandTotal > result.grandTotal)
+                            if (itGpa > resultGpa) true
+                            else if (itGpa == resultGpa && it.grandTotal > result.grandTotal) true
+                            else if (itGpa == resultGpa && it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
+                            else false
                         } else {
-                            it.grandTotal > result.grandTotal
+                            if (it.grandTotal > result.grandTotal) true
+                            else if (it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
+                            else false
                         }
                     } else {
                         false
