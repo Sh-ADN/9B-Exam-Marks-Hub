@@ -54,8 +54,8 @@ data class CombinedStudentResult(
 
 object TabulationEngine {
 
-    fun letterGrade(total: Int, fullMarks: Int, sheetRole: SheetRole): String {
-        if (total == 0) return ""
+    fun letterGrade(total: Int, fullMarks: Int, sheetRole: SheetRole, hasMarksForSubject: Boolean = false): String {
+        if (total == 0 && !hasMarksForSubject) return ""
         if (sheetRole == SheetRole.ICT || fullMarks == 50) {
             return when {
                 total >= 40 -> "A+"
@@ -111,6 +111,7 @@ object TabulationEngine {
     }
 
     fun compute(students: List<StudentEntity>, subjects: List<SubjectEntity>, marks: List<MarkEntity>): List<StudentResult> {
+        val subjectsWithMarks = marks.map { it.subjectId }.toSet()
         val studentResults = mutableListOf<StudentResult>()
 
         for (student in students) {
@@ -152,7 +153,8 @@ object TabulationEngine {
                     SheetRole.NONE
                 }
 
-                val rawLg = letterGrade(total, subject.fullMarks, sheetRole)
+                val hasMarksForSubject = subjectsWithMarks.contains(subject.id)
+                val rawLg = letterGrade(total, subject.fullMarks, sheetRole, hasMarksForSubject)
                 val lg = if (rawLg.isNotEmpty() && !passesComponentMinimums(mark?.mcqMarks, mark?.writtenMarks, mark?.practicalMarks, subject.mcqMax, subject.writtenMax, subject.practicalMax)) "F" else rawLg
                 val gp = gradePointFromLetter(lg)
 
@@ -293,8 +295,8 @@ object TabulationEngine {
         return rankedResults
     }
 
-    fun letterGradeDouble(total: Double, fullMarks: Int, sheetRole: SheetRole): String {
-        if (total <= 0.0) return ""
+    fun letterGradeDouble(total: Double, fullMarks: Int, sheetRole: SheetRole, hasMarksForSubject: Boolean = false): String {
+        if (total <= 0.0 && !hasMarksForSubject) return ""
         if (sheetRole == SheetRole.ICT || fullMarks == 50) {
             return when {
                 total >= 40 -> "A+"
@@ -405,6 +407,8 @@ object TabulationEngine {
         annualSubjects: List<SubjectEntity>,
         annualMarks: List<MarkEntity>
     ): List<CombinedStudentResult> {
+        val midSubjectsWithMarks = midMarks.map { it.subjectId }.toSet()
+        val annualSubjectsWithMarks = annualMarks.map { it.subjectId }.toSet()
         val midResults = compute(students, midSubjects, midMarks).associateBy { it.student.id }
         val annualResults = compute(students, annualSubjects, annualMarks).associateBy { it.student.id }
 
@@ -450,7 +454,10 @@ object TabulationEngine {
                 val cTotal = (cMcq ?: 0.0) + (cWritten ?: 0.0) + (cPractical ?: 0.0)
 
                 val sheetRole = try { SheetRole.valueOf(role) } catch (e: Exception) { SheetRole.NONE }
-                val rawLg = letterGradeDouble(cTotal, referenceSubject.fullMarks, sheetRole)
+                val hasMarksForMidSubject = m?.subject?.id?.let { midSubjectsWithMarks.contains(it) } ?: false
+                val hasMarksForAnnSubject = a?.subject?.id?.let { annualSubjectsWithMarks.contains(it) } ?: false
+                val hasMarksForSubject = hasMarksForMidSubject || hasMarksForAnnSubject
+                val rawLg = letterGradeDouble(cTotal, referenceSubject.fullMarks, sheetRole, hasMarksForSubject)
                 val lg = if (rawLg.isNotEmpty() && !passesComponentMinimumsDouble(cMcq, cWritten, cPractical, referenceSubject.mcqMax, referenceSubject.writtenMax, referenceSubject.practicalMax)) "F" else rawLg
                 val gp = gradePointFromLetter(lg)
 
