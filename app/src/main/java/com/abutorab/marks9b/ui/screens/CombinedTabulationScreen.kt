@@ -10,8 +10,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,6 +23,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abutorab.marks9b.data.local.entity.ExamPeriod
 import com.abutorab.marks9b.data.local.entity.SheetRole
@@ -78,13 +83,30 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
     }
 
     val horizontalScrollState = rememberScrollState()
+    val ZOOM_LEVELS = listOf(1.0f, 1.05f, 1.10f, 1.15f, 1.20f, 1.30f)
+    var zoomIndex by rememberSaveable { mutableIntStateOf(0) }
+    val zoom = ZOOM_LEVELS[zoomIndex]
 
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
                     title = { Text("সমন্বিত", style = MaterialTheme.typography.titleMedium) },
-                    actions = { com.abutorab.marks9b.ui.components.ThemeToggleButton() },
+                    actions = {
+                    IconButton(onClick = { if (zoomIndex > 0) zoomIndex-- }, enabled = zoomIndex > 0) {
+                        Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out")
+                    }
+                    Text(
+                        "${(zoom * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.width(36.dp),
+                        textAlign = TextAlign.Center
+                    )
+                    IconButton(onClick = { if (zoomIndex < ZOOM_LEVELS.lastIndex) zoomIndex++ }, enabled = zoomIndex < ZOOM_LEVELS.lastIndex) {
+                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in")
+                    }
+                    com.abutorab.marks9b.ui.components.ThemeToggleButton()
+                },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -102,6 +124,7 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                     Text(
                         if (showMerged) "Merged (Mid + Annual averaged)" else "Stacked (Mid Term, then Annual)",
                         style = MaterialTheme.typography.bodyMedium,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
@@ -132,14 +155,15 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                     modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(vertical = 10.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    HeaderCell("Roll", 44.dp)
-                    HeaderCell("Name", 120.dp, alignStart = true)
+                    HeaderCell("Roll", 44.dp, zoom = zoom)
+                    HeaderCell("Name", 120.dp, alignStart = true, zoom = zoom)
                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
-                        columnSlots.forEach { slot -> HeaderCell(slot.label, slot.width) }
-                        HeaderCell("Total", 64.dp)
-                        HeaderCell("GPA", 56.dp)
-                        HeaderCell("Grade", 56.dp)
-                        HeaderCell("Rank", 48.dp)
+                        columnSlots.forEach { slot -> HeaderCell(slot.label, slot.width, zoom = zoom) }
+                        HeaderCell("Total", 64.dp, zoom = zoom)
+                        HeaderCell("Failed", 52.dp, zoom = zoom)
+                        HeaderCell("GPA", 56.dp, zoom = zoom)
+                        HeaderCell("Grade", 56.dp, zoom = zoom)
+                        HeaderCell("Rank", 48.dp, zoom = zoom)
                     }
                 }
                 HorizontalDivider()
@@ -152,22 +176,25 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                             val result = mergedResults.find { it.student.roll == roll }
                             if (result != null) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    DataCell(result.student.roll.toString(), 44.dp)
-                                    DataCell(result.student.name, 120.dp, alignStart = true)
+                                    DataCell(result.student.roll.toString(), 44.dp, zoom = zoom)
+                                    DataCell(result.student.name, 120.dp, alignStart = true, zoom = zoom)
                                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
                                         columnSlots.forEach { slot ->
                                             val sr = result.subjectResults.find { it.sheetRole == slot.sheetRole && it.applicabilityValue == slot.applicabilityValue }
                                             val cellColor = if (sr?.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                             DataCell(formatCombinedBreakdown(sr), slot.width, color = cellColor)
                                         }
-                                        DataCell(formatDouble(result.grandTotal), 64.dp, fontWeight = FontWeight.Bold)
-                                        DataCell(result.gpa?.let { "%.2f".format(it) } ?: "-", 56.dp, color = MaterialTheme.colorScheme.tertiary)
+                                        DataCell(formatDouble(result.grandTotal), 64.dp, fontWeight = FontWeight.Bold, zoom = zoom)
+                                        DataCell(if (result.failedCount > 0) result.failedCount.toString() else "-", 52.dp, color = if (result.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, localize = false, zoom = zoom)
+                                        DataCell(result.gpa?.let { "%.2f".format(it) } ?: "-", 56.dp, color = MaterialTheme.colorScheme.tertiary, zoom = zoom, localize = false)
                                         DataCell(
-                                            result.letterGrade.ifEmpty { "-" }, 56.dp,
-                                            color = if (result.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Bold
+                                            if (result.failedCount > 0) "${result.failedCount}F" else result.letterGrade.ifEmpty { "-" }, 56.dp,
+                                            color = if (result.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            zoom = zoom,
+                                            localize = false
                                         )
-                                        DataCell(result.position?.toString() ?: "-", 48.dp)
+                                        DataCell(result.position?.toString() ?: "-", 48.dp, zoom = zoom, localize = false)
                                     }
                                 }
                             } else {
@@ -177,16 +204,17 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                                         .padding(vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    DataCell(roll.toString(), 44.dp)
-                                    DataCell("-", 120.dp, alignStart = true, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                    DataCell(roll.toString(), 44.dp, zoom = zoom)
+                                    DataCell("-", 120.dp, alignStart = true, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
                                         columnSlots.forEach { slot ->
-                                            DataCell("-", slot.width, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                            DataCell("-", slot.width, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                         }
-                                        DataCell("-", 64.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                                        DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                                        DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                                        DataCell("-", 48.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                        DataCell("-", 64.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                        DataCell("-", 52.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                        DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                        DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                        DataCell("-", 48.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                     }
                                 }
                             }
@@ -206,8 +234,8 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                                 }
                             } else {
                                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                    StackedRow("অর্ধ", roll, "-", null, columnSlots, horizontalScrollState, isMissing = true)
-                                    StackedRow("বার্ষিক", roll, "-", null, columnSlots, horizontalScrollState, isMissing = true)
+                                    StackedRow("অর্ধ", roll, "-", null, columnSlots, horizontalScrollState, isMissing = true, zoom = zoom)
+                                    StackedRow("বার্ষিক", roll, "-", null, columnSlots, horizontalScrollState, isMissing = true, zoom = zoom)
                                 }
                             }
                             HorizontalDivider(thickness = 2.dp)
@@ -227,38 +255,42 @@ private fun StackedRow(
     result: StudentResult?,
     columnSlots: List<CombinedColumnSlot>,
     horizontalScrollState: ScrollState,
-    isMissing: Boolean = false
+    isMissing: Boolean = false,
+    zoom: Float = 1f
 ) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        DataCell(roll.toString(), 44.dp)
+        DataCell(roll.toString(), 44.dp, zoom = zoom)
         Column(modifier = Modifier.width(120.dp).padding(horizontal = 4.dp)) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (isMissing) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface)
+            Text(name, style = MaterialTheme.typography.bodyMedium,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (isMissing) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface)
             Text(periodLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
             if (isMissing) {
                 columnSlots.forEach { slot ->
-                    DataCell("-", slot.width, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    DataCell("-", slot.width, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                 }
-                DataCell("-", 64.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                DataCell("-", 48.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                DataCell("-", 64.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                        DataCell("-", 52.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                DataCell("-", 56.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                DataCell("-", 48.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
             } else {
                 columnSlots.forEach { slot ->
                     val sr = result?.subjectResults?.find { it.subject.sheetRole == slot.sheetRole && it.subject.applicabilityValue == slot.applicabilityValue }
                     val text = TabulationDisplay.formatBreakdown(sr?.mcqMarks, sr?.writtenMarks, sr?.practicalMarks, sr?.total ?: 0)
                     val cellColor = if (sr?.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    DataCell(text, slot.width, color = cellColor)
+                    DataCell(text, slot.width, color = cellColor, zoom = zoom)
                 }
-                DataCell(result?.grandTotal?.toString() ?: "-", 64.dp, fontWeight = FontWeight.Bold)
-                DataCell(result?.gpa?.let { "%.2f".format(it) } ?: "-", 56.dp, color = MaterialTheme.colorScheme.tertiary, localize = false)
+                DataCell(result?.grandTotal?.toString() ?: "-", 64.dp, fontWeight = FontWeight.Bold, zoom = zoom)
+                DataCell(if ((result?.failedCount ?: 0) > 0) result?.failedCount.toString() else "-", 52.dp, color = if ((result?.failedCount ?: 0) > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, localize = false, zoom = zoom)
+                DataCell(result?.gpa?.let { "%.2f".format(it) } ?: "-", 56.dp, color = MaterialTheme.colorScheme.tertiary, zoom = zoom, localize = false)
                 DataCell(
-                    result?.letterGrade?.ifEmpty { "-" } ?: "-", 56.dp,
-                    color = if (result?.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold, localize = false
+                    if ((result?.failedCount ?: 0) > 0) "${result?.failedCount}F" else result?.letterGrade?.ifEmpty { "-" } ?: "-", 56.dp,
+                    color = if ((result?.failedCount ?: 0) > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold, localize = false, zoom = zoom
                 )
-                DataCell(result?.position?.toString() ?: "-", 48.dp, localize = false)
+                DataCell(result?.position?.toString() ?: "-", 48.dp, localize = false, zoom = zoom)
             }
         }
     }
@@ -276,11 +308,12 @@ private fun formatDouble(value: Double): String {
 }
 
 @Composable
-private fun HeaderCell(text: String, width: Dp, alignStart: Boolean = false) {
-    Box(modifier = Modifier.width(width).padding(horizontal = 3.dp), contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center) {
+private fun HeaderCell(text: String, width: Dp, alignStart: Boolean = false, zoom: Float = 1f) {
+    Box(modifier = Modifier.width(width * zoom).padding(horizontal = 3.dp), contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center) {
         Text(
             text,
             style = MaterialTheme.typography.titleSmall,
+            fontSize = MaterialTheme.typography.titleSmall.fontSize * zoom,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 2,
@@ -291,11 +324,12 @@ private fun HeaderCell(text: String, width: Dp, alignStart: Boolean = false) {
 }
 
 @Composable
-private fun DataCell(text: String, width: Dp, alignStart: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface, fontWeight: FontWeight = FontWeight.Normal, localize: Boolean = true) {
-    Box(modifier = Modifier.width(width).padding(horizontal = 4.dp), contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center) {
+private fun DataCell(text: String, width: Dp, alignStart: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface, fontWeight: FontWeight = FontWeight.Normal, localize: Boolean = true, zoom: Float = 1f) {
+    Box(modifier = Modifier.width(width * zoom).padding(horizontal = 4.dp), contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center) {
         Text(
             NumeralFormat.localize(text, localize),
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom,
             
             color = color,
             fontWeight = fontWeight,

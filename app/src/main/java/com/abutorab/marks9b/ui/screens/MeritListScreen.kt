@@ -210,6 +210,7 @@ private fun MeritTable(entries: List<MeritListEntry>) {
                 TableHeaderCellM("Grp", Modifier.width(36.dp))
                 TableHeaderCellM("Total", Modifier.width(52.dp))
                 TableHeaderCellM("GPA", Modifier.width(48.dp))
+                TableHeaderCellM("Grade", Modifier.width(48.dp))
             }
             HorizontalDivider()
             entries.forEachIndexed { index, e ->
@@ -226,7 +227,13 @@ private fun MeritTable(entries: List<MeritListEntry>) {
                     TableValueCellM(
                         e.gpa?.let { "%.2f".format(it) } ?: "-",
                         Modifier.width(48.dp),
-                        color = if (e.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    TableValueCellM(
+                        if (e.failedCount > 0) "${e.failedCount}F" else e.letterGrade.ifEmpty { "-" },
+                        Modifier.width(48.dp),
+                        color = if (e.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        bold = true
                     )
                 }
                 if (index < entries.lastIndex) HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp))
