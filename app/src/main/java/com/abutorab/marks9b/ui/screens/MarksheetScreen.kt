@@ -93,8 +93,8 @@ fun MarksheetScreen(termId: Int, studentId: Int, viewModel: MarksViewModel, onBa
                         SummaryStat("GPA", result.gpa?.let { "%.2f".format(it) } ?: "-", localize = false)
                         SummaryStat(
                             "Grade",
-                            result.letterGrade.ifEmpty { "-" },
-                            valueColor = if (result.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                            if (result.failedCount > 0) "${result.failedCount}F" else result.letterGrade.ifEmpty { "-" },
+                            valueColor = if (result.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
                             localize = false
                         )
                         SummaryStat("Rank", result.position?.toString() ?: "-", localize = false)

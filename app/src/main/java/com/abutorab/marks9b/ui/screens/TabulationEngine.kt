@@ -39,7 +39,9 @@ data class CombinedSubjectResult(
     val practicalMarks: Double?,
     val total: Double,
     val letterGrade: String,
-    val gradePoint: Double
+    val gradePoint: Double,
+    val midTotal: Int? = null,
+    val annualTotal: Int? = null
 )
 
 data class CombinedStudentResult(
@@ -473,7 +475,23 @@ object TabulationEngine {
                     }
                 }
 
-                val res = CombinedSubjectResult(role, value, referenceSubject.name, referenceSubject.fullMarks, cMcq, cWritten, cPractical, cTotal, lg, gp)
+                val midTotal = m?.total
+                val annualTotal = a?.total
+
+                val res = CombinedSubjectResult(
+                    sheetRole = role,
+                    applicabilityValue = value,
+                    subjectName = referenceSubject.name,
+                    fullMarks = referenceSubject.fullMarks,
+                    mcqMarks = cMcq,
+                    writtenMarks = cWritten,
+                    practicalMarks = cPractical,
+                    total = cTotal,
+                    letterGrade = lg,
+                    gradePoint = gp,
+                    midTotal = midTotal,
+                    annualTotal = annualTotal
+                )
                 combinedSubjects.add(res)
                 grandTotal += cTotal
 
@@ -518,6 +536,14 @@ object TabulationEngine {
                 
                 if (banglaGP == 0.0) {
                     failedCount++
+                    bangla1Result?.let { b1 ->
+                        val idx = combinedSubjects.indexOf(b1)
+                        if (idx >= 0) combinedSubjects[idx] = b1.copy(letterGrade = "F")
+                    }
+                    bangla2Result?.let { b2 ->
+                        val idx = combinedSubjects.indexOf(b2)
+                        if (idx >= 0) combinedSubjects[idx] = b2.copy(letterGrade = "F")
+                    }
                 }
             }
 
@@ -545,6 +571,14 @@ object TabulationEngine {
                 
                 if (engGP == 0.0) {
                     failedCount++
+                    eng1Result?.let { e1 ->
+                        val idx = combinedSubjects.indexOf(e1)
+                        if (idx >= 0) combinedSubjects[idx] = e1.copy(letterGrade = "F")
+                    }
+                    eng2Result?.let { e2 ->
+                        val idx = combinedSubjects.indexOf(e2)
+                        if (idx >= 0) combinedSubjects[idx] = e2.copy(letterGrade = "F")
+                    }
                 }
             }
 

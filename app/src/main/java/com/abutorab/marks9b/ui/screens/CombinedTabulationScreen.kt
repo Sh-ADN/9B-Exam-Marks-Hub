@@ -18,9 +18,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
@@ -31,6 +35,8 @@ import com.abutorab.marks9b.data.local.entity.SheetRole
 import com.abutorab.marks9b.data.local.entity.SubjectEntity
 import com.abutorab.marks9b.ui.MarksViewModel
 import kotlinx.coroutines.flow.flowOf
+
+private val DarkRed = Color(0xFFB71C1C)
 
 private data class CombinedColumnSlot(val sheetRole: String, val applicabilityValue: String?, val label: String, val width: Dp)
 
@@ -158,7 +164,7 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                     HeaderCell("Roll", 44.dp, zoom = zoom)
                     HeaderCell("Name", 120.dp, alignStart = true, zoom = zoom)
                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
-                        columnSlots.forEach { slot -> HeaderCell(slot.label, slot.width, zoom = zoom) }
+                        columnSlots.forEach { slot -> HeaderCell(slot.label, if (showMerged) maxOf(slot.width, 108.dp) else slot.width, zoom = zoom) }
                         HeaderCell("Total", 64.dp, zoom = zoom)
                         HeaderCell("Failed", 52.dp, zoom = zoom)
                         HeaderCell("GPA", 56.dp, zoom = zoom)
@@ -180,9 +186,9 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                                     DataCell(result.student.name, 120.dp, alignStart = true, zoom = zoom)
                                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
                                         columnSlots.forEach { slot ->
+                                            val slotWidth = if (showMerged) maxOf(slot.width, 108.dp) else slot.width
                                             val sr = result.subjectResults.find { it.sheetRole == slot.sheetRole && it.applicabilityValue == slot.applicabilityValue }
-                                            val cellColor = if (sr?.letterGrade == "F") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                                            DataCell(formatCombinedBreakdown(sr), slot.width, color = cellColor)
+                                            CombinedDataCell(sr, slotWidth, zoom = zoom)
                                         }
                                         DataCell(formatDouble(result.grandTotal), 64.dp, fontWeight = FontWeight.Bold, zoom = zoom)
                                         DataCell(if (result.failedCount > 0) result.failedCount.toString() else "-", 52.dp, color = if (result.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, localize = false, zoom = zoom)
@@ -208,7 +214,8 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                                     DataCell("-", 120.dp, alignStart = true, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                     Row(modifier = Modifier.weight(1f).horizontalScroll(horizontalScrollState)) {
                                         columnSlots.forEach { slot ->
-                                            DataCell("-", slot.width, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
+                                            val slotWidth = if (showMerged) maxOf(slot.width, 108.dp) else slot.width
+                                            DataCell("-", slotWidth, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                         }
                                         DataCell("-", 64.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
                                         DataCell("-", 52.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), zoom = zoom)
@@ -320,6 +327,64 @@ private fun HeaderCell(text: String, width: Dp, alignStart: Boolean = false, zoo
             overflow = TextOverflow.Ellipsis,
             textAlign = if (alignStart) TextAlign.Start else TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun CombinedDataCell(
+    sr: CombinedSubjectResult?,
+    width: Dp,
+    zoom: Float = 1f
+) {
+    Box(
+        modifier = Modifier.width(width * zoom).padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (sr == null || (sr.midTotal == null && sr.annualTotal == null)) {
+            Text(
+                "-",
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                textAlign = TextAlign.Center
+            )
+        } else {
+            val midVal = sr.midTotal ?: 0
+            val annVal = sr.annualTotal ?: 0
+            val sum = midVal + annVal
+            val avg = sr.total
+            val isFailed = sr.letterGrade == "F"
+
+            val prefix = NumeralFormat.localize("${sum}÷2=", true)
+            val exactAvg = NumeralFormat.localize(formatDouble(avg), true)
+
+            val annotatedString = buildAnnotatedString {
+                append(prefix)
+                if (isFailed) {
+                    withStyle(
+                        style = SpanStyle(
+                            color = DarkRed,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(exactAvg)
+                    }
+                } else {
+                    append(exactAvg)
+                }
+            }
+
+            Text(
+                text = annotatedString,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom,
+                color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Visible,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
