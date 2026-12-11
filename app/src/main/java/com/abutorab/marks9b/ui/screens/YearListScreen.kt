@@ -87,7 +87,14 @@ fun YearListScreen(
                         confirmMessage = "Delete '${year.label}' with all its terms, students and marks? You can tap Undo right after.",
                         onDelete = { 
                             coroutineScope.launch {
-                                viewModel.snapshotAndDeleteYear(it)
+                                val deleteResult = viewModel.snapshotAndDeleteYear(it)
+                                if (deleteResult.isFailure) {
+                                    snackbarHostState.showSnackbar(
+                                        deleteResult.exceptionOrNull()?.message
+                                            ?: "Automatic backup failed, so nothing was changed: Unknown error"
+                                    )
+                                    return@launch
+                                }
                                 val result = snackbarHostState.showSnackbar("Year deleted", "Undo", duration = SnackbarDuration.Long)
                                 if (result == SnackbarResult.ActionPerformed) {
                                     viewModel.undoLastDelete()

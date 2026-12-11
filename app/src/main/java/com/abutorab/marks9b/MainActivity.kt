@@ -67,8 +67,14 @@ import com.abutorab.marks9b.ui.screens.TermListScreen
 import com.abutorab.marks9b.ui.screens.YearListScreen
 import com.abutorab.marks9b.ui.screens.MarksEntryScreen
 import com.abutorab.marks9b.ui.screens.MeritListScreen
+import com.abutorab.marks9b.ui.screens.BackupScreen
 import com.abutorab.marks9b.ui.theme.Marks9bTheme
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.lifecycleScope
+import com.abutorab.marks9b.data.local.BackupManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +83,9 @@ class MainActivity : ComponentActivity() {
 
     val db = MarksDatabase.getDatabase(applicationContext)
     val repository = MarksRepository(db.yearDao(), db.termDao(), db.studentDao(), db.subjectDao(), db.markDao())
+    lifecycleScope.launch(Dispatchers.IO) {
+        BackupManager(applicationContext).ensureDailyAutoBackup()
+    }
 
     setContent {
       val systemTheme = androidx.compose.foundation.isSystemInDarkTheme()
@@ -128,7 +137,14 @@ class MainActivity : ComponentActivity() {
               HomeScreen(
                   viewModel = viewModel,
                   onNavigateToManage = { navController.navigate("yearList") },
-                  onNavigateToTermDetail = { termId -> navController.navigate("termDetail/$termId") }
+                  onNavigateToTermDetail = { termId -> navController.navigate("termDetail/$termId") },
+                  onNavigateToBackup = { navController.navigate("backup") }
+              )
+            }
+            composable("backup") {
+              BackupScreen(
+                  viewModel = viewModel,
+                  onBack = { navController.popBackStack() }
               )
             }
           composable("yearList") {
@@ -289,7 +305,8 @@ fun SplashScreen(onNavigateToHome: () -> Unit) {
 fun HomeScreen(
     viewModel: MarksViewModel,
     onNavigateToManage: () -> Unit,
-    onNavigateToTermDetail: (Int) -> Unit
+    onNavigateToTermDetail: (Int) -> Unit,
+    onNavigateToBackup: () -> Unit
 ) {
   val context = LocalContext.current
   val activeTermContext by viewModel.getActiveTermContext(context).collectAsStateWithLifecycle(initialValue = null)
@@ -407,6 +424,15 @@ fun HomeScreen(
 
           FilledTonalButton(onClick = onNavigateToManage) {
               Text("Manage Data")
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          FilledTonalButton(
+              onClick = onNavigateToBackup,
+              modifier = Modifier.testTag("backup_restore_button")
+          ) {
+              Text("Backup & Restore")
           }
           
           Spacer(modifier = Modifier.height(16.dp))

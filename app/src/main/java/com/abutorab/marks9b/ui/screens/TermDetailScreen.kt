@@ -32,10 +32,14 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.abutorab.marks9b.data.local.PreferencesHelper
 import com.abutorab.marks9b.data.local.entity.*
+import com.abutorab.marks9b.data.remote.InvalidRosterEntry
 import com.abutorab.marks9b.data.remote.SheetsSyncService
 import com.abutorab.marks9b.data.remote.RosterSync
+import com.abutorab.marks9b.data.remote.SubjectChangingUpdate
 import com.abutorab.marks9b.ui.MarksViewModel
 import kotlinx.coroutines.launch
 
@@ -60,16 +64,23 @@ fun TermDetailScreen(
     val yearId = term!!.yearId
     val year by viewModel.getYearById(yearId).collectAsStateWithLifecycle(initialValue = null)
     
-    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            viewModel.importStudentsFromCsv(yearId, uri, context)
-        }
-    }
-
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Students", "Subjects", "Marks")
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val result = viewModel.importStudentsFromCsv(yearId, uri, context)
+                val message = result.errorMessage
+                    ?: "CSV import: ${result.added} added, ${result.skippedDuplicate} skipped (roll already exists), ${result.skippedInvalid} skipped (invalid)"
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Long)
+            }
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -139,6 +150,17 @@ fun TermDetailScreen(
     }
 }
 
+private data class PendingSubjectSyncState(
+    val subjectUpdates: List<SubjectChangingUpdate>,
+    val addedCount: Int,
+    val nameOnlyCount: Int,
+    val subjectWithNameChangeCount: Int,
+    val invalidCount: Int,
+    val missingToConfirm: List<StudentEntity>,
+    val tooManyMissing: Boolean,
+    val missingCount: Int
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun StudentsTab(
@@ -154,7 +176,8 @@ fun StudentsTab(
     var studentToEdit by remember { mutableStateOf<StudentEntity?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var pendingDeletions by remember { mutableStateOf<List<StudentEntity>>(emptyList()) }
-    var incompleteEntries by remember { mutableStateOf<List<SheetsSyncService.RosterEntry>>(emptyList()) }
+    var invalidEntries by remember { mutableStateOf<List<InvalidRosterEntry>>(emptyList()) }
+    var pendingSubjectSync by remember { mutableStateOf<PendingSubjectSyncState?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
     val hasSheet = year?.sheetId != null
@@ -166,15 +189,53 @@ fun StudentsTab(
         }
     }
 
+    fun finishSubjectSync(applyChanges: Boolean) {
+        val pending = pendingSubjectSync ?: return
+        pendingSubjectSync = null
+
+        val updatedCount = if (applyChanges) {
+            pending.subjectUpdates.forEach { change ->
+                viewModel.updateStudent(
+                    change.local.copy(
+                        name = change.normalizedEntry.name,
+                        religion = change.normalizedEntry.religion,
+                        group = change.normalizedEntry.group,
+                        optionalType = change.normalizedEntry.optionalType
+                    )
+                )
+            }
+            pending.nameOnlyCount + pending.subjectUpdates.size
+        } else {
+            pending.nameOnlyCount + pending.subjectWithNameChangeCount
+        }
+
+        if (pending.tooManyMissing) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "${pending.missingCount} students on this phone are missing from the sheet — too many to be safe, so nobody was deleted. Check Tabulation_Sheet."
+                )
+            }
+        } else {
+            if (pending.missingToConfirm.isNotEmpty()) {
+                pendingDeletions = pending.missingToConfirm
+            }
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "Synced: ${pending.addedCount} added, $updatedCount updated, ${pending.invalidCount} invalid (not applied)"
+                )
+            }
+        }
+    }
+
     fun runSync() {
         val sheetId = year?.sheetId ?: return
         isSyncing = true
         coroutineScope.launch {
             val result = SheetsSyncService.fetchRoster(sheetId)
-            isSyncing = false
             if (result.isSuccess) {
                 val roster = result.getOrNull() ?: emptyList()
                 if (roster.isEmpty()) {
+                    isSyncing = false
                     snackbarHostState.showSnackbar(
                         "The sheet returned no students. Nothing was changed — check Tabulation_Sheet."
                     )
@@ -182,6 +243,31 @@ fun StudentsTab(
                 }
 
                 val diff = RosterSync.diff(students, roster)
+                if (diff.invalidRowCount * 2 > roster.size) {
+                    isSyncing = false
+                    snackbarHostState.showSnackbar(
+                        "Most roster rows have invalid codes — the Tabulation_Sheet columns may have moved. Nothing was changed."
+                    )
+                    return@launch
+                }
+
+                val tooManyMissing = diff.missingLocally.size > maxOf(3, students.size / 10)
+                val willDelete = !tooManyMissing && diff.missingLocally.isNotEmpty()
+                val willChangeSomething = diff.toInsert.isNotEmpty() || diff.toUpdate.isNotEmpty() || willDelete
+
+                if (willChangeSomething) {
+                    val backupResult = viewModel.autoBackup("before-roster-sync")
+                    if (backupResult.isFailure) {
+                        isSyncing = false
+                        snackbarHostState.showSnackbar(
+                            "Automatic backup failed, so nothing was changed: ${backupResult.exceptionOrNull()?.message ?: "Unknown error"}"
+                        )
+                        return@launch
+                    }
+                }
+                isSyncing = false
+
+                invalidEntries = diff.invalidEntries
 
                 diff.toInsert.forEach { entry ->
                     viewModel.insertStudent(
@@ -196,16 +282,33 @@ fun StudentsTab(
                     )
                 }
 
-                diff.toUpdate.forEach { (local, entry) ->
+                diff.nameOnlyUpdates.forEach { (local, entry) ->
                     viewModel.updateStudent(local.copy(name = entry.name))
                 }
 
-                if (diff.incompleteInSheet.isNotEmpty()) {
-                    incompleteEntries = diff.incompleteInSheet
+                diff.subjectChangingUpdates.forEach { change ->
+                    if (change.nameChanged) {
+                        viewModel.updateStudent(change.local.copy(name = change.normalizedEntry.name))
+                    }
                 }
 
-                val tooManyMissing = diff.missingLocally.size > maxOf(3, students.size / 10)
-                if (tooManyMissing) {
+                val addedCount = diff.toInsert.size
+                val nameOnlyCount = diff.nameOnlyUpdates.size
+                val subjectWithNameChangeCount = diff.subjectChangingUpdates.count { it.nameChanged }
+                val invalidCount = diff.invalidRowCount
+
+                if (diff.subjectChangingUpdates.isNotEmpty()) {
+                    pendingSubjectSync = PendingSubjectSyncState(
+                        subjectUpdates = diff.subjectChangingUpdates,
+                        addedCount = addedCount,
+                        nameOnlyCount = nameOnlyCount,
+                        subjectWithNameChangeCount = subjectWithNameChangeCount,
+                        invalidCount = invalidCount,
+                        missingToConfirm = if (!tooManyMissing) diff.missingLocally else emptyList(),
+                        tooManyMissing = tooManyMissing,
+                        missingCount = diff.missingLocally.size
+                    )
+                } else if (tooManyMissing) {
                     snackbarHostState.showSnackbar(
                         "${diff.missingLocally.size} students on this phone are missing from the sheet — too many to be safe, so nobody was deleted. Check Tabulation_Sheet."
                     )
@@ -213,16 +316,43 @@ fun StudentsTab(
                     if (diff.missingLocally.isNotEmpty()) {
                         pendingDeletions = diff.missingLocally
                     }
-                    val summary = "Synced: ${diff.toInsert.size} added, ${diff.toUpdate.size} updated"
-                    snackbarHostState.showSnackbar(summary)
+                    snackbarHostState.showSnackbar(
+                        "Synced: $addedCount added, $nameOnlyCount updated, $invalidCount invalid (not applied)"
+                    )
                 }
             } else {
+                isSyncing = false
                 snackbarHostState.showSnackbar(result.exceptionOrNull()?.message ?: "Sync failed")
             }
         }
     }
 
+    val duplicateRollGroups = remember(students) {
+        students.groupBy { it.roll }
+            .filterValues { it.size > 1 }
+            .toSortedMap()
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        if (duplicateRollGroups.isNotEmpty()) {
+            val details = duplicateRollGroups.entries.joinToString(", ") { (roll, list) ->
+                "$roll (${list.size} students)"
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Duplicate roll numbers: $details. Long-press one to change its roll, or swipe to delete it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
         if (students.isNotEmpty()) {
             OutlinedTextField(
                 value = searchQuery,
@@ -293,19 +423,30 @@ fun StudentsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(bottom = 80.dp)
                 ) {
-                    if (incompleteEntries.isNotEmpty()) {
+                    if (invalidEntries.isNotEmpty()) {
                         item {
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        "Skipped ${incompleteEntries.size} student(s) from the Sheet — missing religion, group, or optional subject",
+                                        "Skipped ${invalidEntries.size} invalid/incomplete row(s) from the Sheet:",
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
+                                    invalidEntries.forEach { invalid ->
+                                        Text(
+                                            invalid.formatMessage(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -317,7 +458,14 @@ fun StudentsTab(
                             confirmMessage = "Delete ${student.name} (Roll ${student.roll})?",
                             onDelete = { 
                                 coroutineScope.launch {
-                                    viewModel.snapshotAndDeleteStudent(it)
+                                    val deleteResult = viewModel.snapshotAndDeleteStudent(it)
+                                    if (deleteResult.isFailure) {
+                                        snackbarHostState.showSnackbar(
+                                            deleteResult.exceptionOrNull()?.message
+                                                ?: "Automatic backup failed, so nothing was changed: Unknown error"
+                                        )
+                                        return@launch
+                                    }
                                     val result = snackbarHostState.showSnackbar("Student deleted", "Undo", duration = SnackbarDuration.Long)
                                     if (result == SnackbarResult.ActionPerformed) {
                                         viewModel.undoLastDelete()
@@ -396,19 +544,29 @@ fun StudentsTab(
 
     if (showAddSheet) {
         ModalBottomSheet(onDismissRequest = { showAddSheet = false }) {
-            StudentForm(yearId = yearId, initialStudent = null, onSubmit = { student ->
-                viewModel.insertStudent(student)
-                showAddSheet = false
-            })
+            StudentForm(
+                yearId = yearId,
+                existingStudents = students,
+                initialStudent = null,
+                onSubmit = { student ->
+                    viewModel.insertStudent(student)
+                    showAddSheet = false
+                }
+            )
         }
     }
 
     if (studentToEdit != null) {
         ModalBottomSheet(onDismissRequest = { studentToEdit = null }) {
-            StudentForm(yearId = yearId, initialStudent = studentToEdit, onSubmit = { student ->
-                viewModel.updateStudent(student)
-                studentToEdit = null
-            })
+            StudentForm(
+                yearId = yearId,
+                existingStudents = students,
+                initialStudent = studentToEdit,
+                onSubmit = { student ->
+                    viewModel.updateStudent(student)
+                    studentToEdit = null
+                }
+            )
         }
     }
 
@@ -433,7 +591,14 @@ fun StudentsTab(
                     val toDelete = pendingDeletions
                     pendingDeletions = emptyList()
                     coroutineScope.launch {
-                        viewModel.snapshotAndDeleteStudents(toDelete)
+                        val deleteResult = viewModel.snapshotAndDeleteStudents(toDelete)
+                        if (deleteResult.isFailure) {
+                            snackbarHostState.showSnackbar(
+                                deleteResult.exceptionOrNull()?.message
+                                    ?: "Automatic backup failed, so nothing was changed: Unknown error"
+                            )
+                            return@launch
+                        }
                         val result = snackbarHostState.showSnackbar("${toDelete.size} student(s) deleted", "Undo", duration = SnackbarDuration.Long)
                         if (result == SnackbarResult.ActionPerformed) {
                             viewModel.undoLastDelete()
@@ -445,6 +610,39 @@ fun StudentsTab(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeletions = emptyList() }) { Text("Keep All") }
+            }
+        )
+    }
+
+    val currentSubjectSync = pendingSubjectSync
+    if (currentSubjectSync != null) {
+        AlertDialog(
+            onDismissRequest = { finishSubjectSync(applyChanges = false) },
+            title = { Text("Subject-changing updates from the sheet") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    currentSubjectSync.subjectUpdates.forEach { update ->
+                        Text(
+                            text = update.changesDescription,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { finishSubjectSync(applyChanges = true) }) {
+                    Text("Apply changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { finishSubjectSync(applyChanges = false) }) {
+                    Text("Skip")
+                }
             }
         )
     }
@@ -657,12 +855,25 @@ fun MarksTab(termId: Int, viewModel: MarksViewModel, onNavigateToMarksEntry: (In
 }
 
 @Composable
-fun StudentForm(yearId: Int, initialStudent: StudentEntity?, onSubmit: (StudentEntity) -> Unit) {
+fun StudentForm(
+    yearId: Int,
+    existingStudents: List<StudentEntity> = emptyList(),
+    initialStudent: StudentEntity?,
+    onSubmit: (StudentEntity) -> Unit
+) {
     var name by remember { mutableStateOf(initialStudent?.name ?: "") }
     var roll by remember { mutableStateOf(initialStudent?.roll?.toString() ?: "") }
     var religion by remember { mutableStateOf(Religion.fromCode(initialStudent?.religion ?: Religion.ISLAM.code)) }
     var group by remember { mutableStateOf(StudentGroup.fromCode(initialStudent?.group ?: StudentGroup.SCIENCE.code)) }
     var optional by remember { mutableStateOf(OptionalType.fromCode(initialStudent?.optionalType ?: OptionalType.HIGHER_MATH.code)) }
+
+    val parsedRoll = roll.trim().toIntOrNull()
+    val conflictingStudent = remember(parsedRoll, existingStudents, initialStudent?.id) {
+        if (parsedRoll == null || parsedRoll <= 0) null
+        else existingStudents.firstOrNull {
+            it.roll == parsedRoll && it.id != (initialStudent?.id ?: 0)
+        }
+    }
 
     Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
         Text(if (initialStudent == null) "Add Student" else "Edit Student", style = MaterialTheme.typography.titleLarge)
@@ -674,7 +885,12 @@ fun StudentForm(yearId: Int, initialStudent: StudentEntity?, onSubmit: (StudentE
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = roll, onValueChange = { roll = it },
-            label = { Text("Roll") }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Roll") },
+            isError = conflictingStudent != null,
+            supportingText = if (conflictingStudent != null) {
+                { Text("Roll $parsedRoll already belongs to ${conflictingStudent.name}") }
+            } else null,
+            modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
         Spacer(Modifier.height(8.dp))
@@ -695,12 +911,12 @@ fun StudentForm(yearId: Int, initialStudent: StudentEntity?, onSubmit: (StudentE
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = {
-                val rollInt = roll.toIntOrNull() ?: 0
-                if (name.isNotBlank() && rollInt > 0) {
+                val rollInt = roll.trim().toIntOrNull() ?: 0
+                if (name.isNotBlank() && rollInt > 0 && conflictingStudent == null) {
                     onSubmit(
                         StudentEntity(
                             id = initialStudent?.id ?: 0,
-                            yearId = yearId, roll = rollInt, name = name,
+                            yearId = yearId, roll = rollInt, name = name.trim(),
                             religion = religion.code, group = group.code, optionalType = optional.code
                         )
                     )

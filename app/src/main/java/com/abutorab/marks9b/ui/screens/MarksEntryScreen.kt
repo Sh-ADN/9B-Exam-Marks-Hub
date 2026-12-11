@@ -79,6 +79,14 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
         val sheetId = currentYear.sheetId ?: return
         isImporting = true
         coroutineScope.launch {
+            val backupResult = viewModel.autoBackup("before-import")
+            if (backupResult.isFailure) {
+                isImporting = false
+                snackbarHostState.showSnackbar(
+                    "Automatic backup failed, so nothing was changed: ${backupResult.exceptionOrNull()?.message ?: "Unknown error"}"
+                )
+                return@launch
+            }
             val componentCount = listOf(subject.mcqMax, subject.writtenMax, subject.practicalMax).count { it != null }
             val startColumn = if (currentTerm.examPeriod == com.abutorab.marks9b.data.local.entity.ExamPeriod.MID_TERM.name) {
                 3
@@ -202,11 +210,19 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                 TextButton(
                     onClick = {
                         showClearConfirmDialog = false
-                        previousMarksSnapshot = marks.map { it.copy() }
+                        val snapshot = marks.map { it.copy() }
                         val clearedMarks = marks.map { it.copy(mcqMarks = null, writtenMarks = null, practicalMarks = null, isSynced = false) }
-                        viewModel.saveMarks(clearedMarks)
-                        
                         coroutineScope.launch {
+                            val backupResult = viewModel.autoBackup("before-clear-all")
+                            if (backupResult.isFailure) {
+                                snackbarHostState.showSnackbar(
+                                    "Automatic backup failed, so nothing was changed: ${backupResult.exceptionOrNull()?.message ?: "Unknown error"}"
+                                )
+                                return@launch
+                            }
+                            previousMarksSnapshot = snapshot
+                            viewModel.saveMarks(clearedMarks)
+
                             val snackbarJob = launch {
                                 val result = snackbarHostState.showSnackbar(
                                     message = "All marks cleared.",
@@ -214,8 +230,8 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                                     duration = SnackbarDuration.Indefinite
                                 )
                                 if (result == SnackbarResult.ActionPerformed) {
-                                    previousMarksSnapshot?.let { 
-                                        viewModel.saveMarks(it) 
+                                    previousMarksSnapshot?.let {
+                                        viewModel.saveMarks(it)
                                     }
                                 }
                                 previousMarksSnapshot = null

@@ -114,7 +114,14 @@ fun TermListScreen(
                             confirmMessage = "Delete '${term.label}' with all its subjects and marks? Students are kept. You can tap Undo right after.",
                             onDelete = {
                                 coroutineScope.launch {
-                                    viewModel.snapshotAndDeleteTerm(it)
+                                    val deleteResult = viewModel.snapshotAndDeleteTerm(it)
+                                    if (deleteResult.isFailure) {
+                                        snackbarHostState.showSnackbar(
+                                            deleteResult.exceptionOrNull()?.message
+                                                ?: "Automatic backup failed, so nothing was changed: Unknown error"
+                                        )
+                                        return@launch
+                                    }
                                     val result = snackbarHostState.showSnackbar("Term deleted", "Undo", duration = SnackbarDuration.Long)
                                     if (result == SnackbarResult.ActionPerformed) {
                                         viewModel.undoLastDelete()

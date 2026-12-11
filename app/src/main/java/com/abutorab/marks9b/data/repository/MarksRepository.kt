@@ -50,4 +50,10 @@ class MarksRepository(
     suspend fun getMarksForSubjectOnce(subjectId: Int): List<MarkEntity> = markDao.getMarksForSubjectOnce(subjectId)
     suspend fun getMarksForTermOnce(termId: Int): List<MarkEntity> = markDao.getMarksForTermOnce(termId)
     suspend fun getMarksForYearOnce(yearId: Int): List<MarkEntity> = markDao.getMarksForYearOnce(yearId)
+
+    suspend fun getAllYearsOnce(): List<YearEntity> = yearDao.getAllYearsOnce()
+    suspend fun getAllTermsOnce(): List<TermEntity> = termDao.getAllTermsOnce()
+    suspend fun getAllStudentsOnce(): List<StudentEntity> = studentDao.getAllStudentsOnce()
+    suspend fun getAllSubjectsOnce(): List<SubjectEntity> = subjectDao.getAllSubjectsOnce()
+    suspend fun getAllMarksOnce(): List<MarkEntity> = markDao.getAllMarksOnce()
 }

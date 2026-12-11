@@ -18,6 +18,15 @@ interface YearDao {
     @Update
     suspend fun update(year: YearEntity)
 
+    @Query("SELECT * FROM years ORDER BY id ASC")
+    suspend fun getAllYearsOnce(): List<YearEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(years: List<YearEntity>)
+
+    @Query("DELETE FROM years")
+    suspend fun deleteAll()
+
     @Delete
     suspend fun delete(year: YearEntity)
 }
@@ -36,6 +45,12 @@ interface TermDao {
     @Update
     suspend fun update(term: TermEntity)
 
+    @Query("SELECT * FROM terms ORDER BY id ASC")
+    suspend fun getAllTermsOnce(): List<TermEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(terms: List<TermEntity>)
+
     @Delete
     suspend fun delete(term: TermEntity)
 }
@@ -51,6 +66,12 @@ interface StudentDao {
     @Update
     suspend fun update(student: StudentEntity)
 
+    @Query("SELECT * FROM students ORDER BY id ASC")
+    suspend fun getAllStudentsOnce(): List<StudentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(students: List<StudentEntity>)
+
     @Delete
     suspend fun delete(student: StudentEntity)
 }
@@ -65,6 +86,12 @@ interface SubjectDao {
 
     @Update
     suspend fun update(subject: SubjectEntity)
+
+    @Query("SELECT * FROM subjects ORDER BY id ASC")
+    suspend fun getAllSubjectsOnce(): List<SubjectEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(subjects: List<SubjectEntity>)
 
     @Delete
     suspend fun delete(subject: SubjectEntity)
@@ -95,6 +122,12 @@ interface MarkDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMarks(marks: List<MarkEntity>)
+
+    @Query("SELECT * FROM marks ORDER BY id ASC")
+    suspend fun getAllMarksOnce(): List<MarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(marks: List<MarkEntity>)
 
     @Query("UPDATE marks SET isSynced = 1 WHERE id = :id AND mcqMarks IS :mcq AND writtenMarks IS :written AND practicalMarks IS :practical")
     suspend fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?): Int
