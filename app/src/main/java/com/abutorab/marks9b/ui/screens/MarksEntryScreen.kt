@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Visibility
 import kotlinx.coroutines.delay
@@ -70,10 +70,12 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
     var exportProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var isImporting by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showImportConfirmDialog by remember { mutableStateOf(false) }
+    var unsyncedImportCount by remember { mutableStateOf(0) }
     var showVerificationSheet by remember { mutableStateOf(false) }
     var previousMarksSnapshot by remember { mutableStateOf<List<MarkEntity>?>(null) }
 
-    fun performImport(showFeedback: Boolean) {
+    fun performImport(showFeedback: Boolean, skipUnsynced: Boolean = false) {
         val sheetId = currentYear.sheetId ?: return
         isImporting = true
         coroutineScope.launch {
@@ -87,29 +89,39 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
             isImporting = false
             if (result.isSuccess) {
                 var updatedCount = 0
+                var unchangedCount = 0
+                var skippedCount = 0
+                val currentMarksByStudent = marks.associateBy { it.studentId }
+                val marksToSave = mutableListOf<MarkEntity>()
                 result.getOrNull()?.forEach { entry ->
                     val student = filteredStudents.find { it.roll == entry.roll }
                     if (student != null) {
-                        val existingMark = marks.find { it.studentId == student.id }
+                        val existingMark = currentMarksByStudent[student.id]
+                        if (skipUnsynced && existingMark != null && !existingMark.isSynced) {
+                            skippedCount++
+                            return@forEach
+                        }
                         var newMcq = existingMark?.mcqMarks
                         var newWritten = existingMark?.writtenMarks
                         var newPractical = existingMark?.practicalMarks
-                        var changed = false
                         var idx = 0
                         if (subject.mcqMax != null) {
-                            entry.values.getOrNull(idx)?.let { newMcq = it; changed = true }
+                            entry.values.getOrNull(idx)?.let { newMcq = it }
                             idx++
                         }
                         if (subject.writtenMax != null) {
-                            entry.values.getOrNull(idx)?.let { newWritten = it; changed = true }
+                            entry.values.getOrNull(idx)?.let { newWritten = it }
                             idx++
                         }
                         if (subject.practicalMax != null) {
-                            entry.values.getOrNull(idx)?.let { newPractical = it; changed = true }
+                            entry.values.getOrNull(idx)?.let { newPractical = it }
                             idx++
                         }
-                        if (changed) {
-                            viewModel.saveMark(
+                        val hasValueChanged = newMcq != existingMark?.mcqMarks ||
+                            newWritten != existingMark?.writtenMarks ||
+                            newPractical != existingMark?.practicalMarks
+                        if (hasValueChanged) {
+                            marksToSave.add(
                                 MarkEntity(
                                     id = existingMark?.id ?: 0,
                                     studentId = student.id,
@@ -121,16 +133,64 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                                 )
                             )
                             updatedCount++
+                        } else {
+                            unchangedCount++
                         }
                     }
                 }
+                if (marksToSave.isNotEmpty()) {
+                    viewModel.saveMarks(marksToSave)
+                }
                 if (showFeedback) {
-                    snackbarHostState.showSnackbar("Imported $updatedCount marks")
+                    val message = if (skipUnsynced) {
+                        "Import done: $updatedCount updated, $unchangedCount unchanged, $skippedCount skipped (not exported yet)"
+                    } else {
+                        "Import done: $updatedCount updated, $unchangedCount unchanged"
+                    }
+                    snackbarHostState.showSnackbar(message)
                 }
             } else if (showFeedback) {
                 snackbarHostState.showSnackbar(result.exceptionOrNull()?.message ?: "Import failed")
             }
         }
+    }
+
+    if (showImportConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportConfirmDialog = false },
+            title = { Text("Unexported marks on this phone") },
+            text = {
+                Text("$unsyncedImportCount marks in this subject have not been exported yet. The sheet may contain older values.")
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Button(
+                        onClick = {
+                            showImportConfirmDialog = false
+                            performImport(showFeedback = true, skipUnsynced = true)
+                        }
+                    ) {
+                        Text("Import, keep my marks")
+                    }
+                    TextButton(
+                        onClick = {
+                            showImportConfirmDialog = false
+                            performImport(showFeedback = true, skipUnsynced = false)
+                        }
+                    ) {
+                        Text("Replace with sheet values", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(
+                        onClick = { showImportConfirmDialog = false }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
     }
 
     if (showClearConfirmDialog) {
@@ -213,10 +273,19 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                         CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp), strokeWidth = 2.dp)
                     } else {
                         IconButton(
-                            onClick = { performImport(showFeedback = true) },
+                            onClick = {
+                                val filteredIds = filteredStudents.map { it.id }.toSet()
+                                val unsyncedCount = marks.count { !it.isSynced && it.studentId in filteredIds }
+                                if (unsyncedCount == 0) {
+                                    performImport(showFeedback = true, skipUnsynced = false)
+                                } else {
+                                    unsyncedImportCount = unsyncedCount
+                                    showImportConfirmDialog = true
+                                }
+                            },
                             enabled = sheetId != null
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Import from Sheet")
+                            Icon(Icons.Default.CloudDownload, contentDescription = "Import from Sheet")
                         }
                     }
                     if (isExporting) {
@@ -254,10 +323,12 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
 
                                         isExporting = true
 
+                                        val sentMarks = mutableListOf<MarkEntity>()
                                         val entries = filteredStudents.mapNotNull { student ->
                                             val mark = unsyncedMarks.find { it.studentId == student.id }
                                             if (mark == null) null
                                             else {
+                                                sentMarks.add(mark)
                                                 val values = mutableListOf<Any>()
                                                 if (subject.mcqMax != null) values.add(mark.mcqMarks ?: "")
                                                 if (subject.writtenMax != null) values.add(mark.writtenMarks ?: "")
@@ -284,8 +355,13 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                                         isExporting = false
                                         exportProgress = null
                                         if (result.isSuccess) {
-                                            unsyncedMarks.forEach { mark ->
-                                                viewModel.saveMark(mark.copy(isSynced = true))
+                                            sentMarks.forEach { mark ->
+                                                viewModel.markSyncedIfUnchanged(
+                                                    id = mark.id,
+                                                    mcq = mark.mcqMarks,
+                                                    written = mark.writtenMarks,
+                                                    practical = mark.practicalMarks
+                                                )
                                             }
                                             snackbarHostState.showSnackbar("Exported ${result.getOrNull()} students successfully")
                                         } else {
@@ -357,6 +433,7 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                             student = student,
                             subject = subject,
                             existingMark = mark,
+                            enabled = !isExporting,
                             onSaveMark = { mcq, written, practical ->
                                 viewModel.saveMark(
                                     MarkEntity(
@@ -384,6 +461,7 @@ fun MarkEntryRow(
     student: StudentEntity,
     subject: SubjectEntity,
     existingMark: MarkEntity?,
+    enabled: Boolean = true,
     onSaveMark: (mcq: Int?, written: Int?, practical: Int?) -> Unit
 ) {
     var flashTrigger by remember { mutableStateOf(0) }
@@ -437,13 +515,13 @@ fun MarkEntryRow(
     val practicalBelowPass = belowPass(practicalText, subject.practicalMax)
 
     fun trySave() {
-        val mcqParsed = mcqText.toIntOrNull()
-        val writtenParsed = writtenText.toIntOrNull()
-        val practicalParsed = practicalText.toIntOrNull()
+        val finalMcq = mcqText.toIntOrNull()
+        val finalWritten = writtenText.toIntOrNull()
+        val finalPractical = practicalText.toIntOrNull()
 
-        val finalMcq = if (mcqText.isEmpty()) existingMark?.mcqMarks else mcqParsed
-        val finalWritten = if (writtenText.isEmpty()) existingMark?.writtenMarks else writtenParsed
-        val finalPractical = if (practicalText.isEmpty()) existingMark?.practicalMarks else practicalParsed
+        if (existingMark == null && finalMcq == null && finalWritten == null && finalPractical == null) {
+            return
+        }
 
         onSaveMark(finalMcq, finalWritten, finalPractical)
     }
@@ -516,6 +594,7 @@ fun MarkEntryRow(
                                 trySave()
                             }
                         },
+                        enabled = enabled,
                         modifier = Modifier.weight(1f).onFocusEvent { mcqFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = mcqBelowPass,
@@ -534,6 +613,7 @@ fun MarkEntryRow(
                                 trySave()
                             }
                         },
+                        enabled = enabled,
                         modifier = Modifier.weight(1f).onFocusEvent { writtenFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = writtenBelowPass,
@@ -552,6 +632,7 @@ fun MarkEntryRow(
                                 trySave()
                             }
                         },
+                        enabled = enabled,
                         modifier = Modifier.weight(1f).onFocusEvent { practicalFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = practicalBelowPass,

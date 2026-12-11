@@ -42,4 +42,12 @@ class MarksRepository(
     suspend fun saveMarks(marks: List<MarkEntity>) {
         markDao.upsertMarks(marks)
     }
+
+    suspend fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?): Int =
+        markDao.markSyncedIfUnchanged(id, mcq, written, practical)
+
+    suspend fun getMarksForStudentOnce(studentId: Int): List<MarkEntity> = markDao.getMarksForStudentOnce(studentId)
+    suspend fun getMarksForSubjectOnce(subjectId: Int): List<MarkEntity> = markDao.getMarksForSubjectOnce(subjectId)
+    suspend fun getMarksForTermOnce(termId: Int): List<MarkEntity> = markDao.getMarksForTermOnce(termId)
+    suspend fun getMarksForYearOnce(yearId: Int): List<MarkEntity> = markDao.getMarksForYearOnce(yearId)
 }

@@ -84,11 +84,11 @@ fun YearListScreen(
                     SwipeToDeleteContainer(
                         item = year,
                         confirmTitle = "Delete year?",
-                        confirmMessage = "This will permanently delete '${year.label}' and ALL its terms, students, and subjects. This cannot be undone.",
+                        confirmMessage = "Delete '${year.label}' with all its terms, students and marks? You can tap Undo right after.",
                         onDelete = { 
                             coroutineScope.launch {
                                 viewModel.snapshotAndDeleteYear(it)
-                                val result = snackbarHostState.showSnackbar("Year deleted", "Undo", duration = SnackbarDuration.Short)
+                                val result = snackbarHostState.showSnackbar("Year deleted", "Undo", duration = SnackbarDuration.Long)
                                 if (result == SnackbarResult.ActionPerformed) {
                                     viewModel.undoLastDelete()
                                 }

@@ -10,6 +10,12 @@ import com.abutorab.marks9b.data.local.dao.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/**
+ * RULE: Any change to an @Entity (new, removed or renamed column or table)
+ * MUST increase `version` by 1 AND add a Migration(old, new) written in SQL to
+ * addMigrations(). NEVER use fallbackToDestructiveMigration: it deletes every
+ * mark on the phone during an update.
+ */
 @Database(
     entities = [YearEntity::class, TermEntity::class, StudentEntity::class, SubjectEntity::class, MarkEntity::class],
     version = 7,
@@ -41,7 +47,6 @@ abstract class MarksDatabase : RoomDatabase() {
                     "marks_database"
                 )
                 .addMigrations(MIGRATION_6_7)
-                .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance
                 instance

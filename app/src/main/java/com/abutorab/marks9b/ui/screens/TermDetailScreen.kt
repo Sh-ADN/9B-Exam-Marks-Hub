@@ -174,6 +174,13 @@ fun StudentsTab(
             isSyncing = false
             if (result.isSuccess) {
                 val roster = result.getOrNull() ?: emptyList()
+                if (roster.isEmpty()) {
+                    snackbarHostState.showSnackbar(
+                        "The sheet returned no students. Nothing was changed — check Tabulation_Sheet."
+                    )
+                    return@launch
+                }
+
                 val diff = RosterSync.diff(students, roster)
 
                 diff.toInsert.forEach { entry ->
@@ -193,15 +200,22 @@ fun StudentsTab(
                     viewModel.updateStudent(local.copy(name = entry.name))
                 }
 
-                if (diff.missingLocally.isNotEmpty()) {
-                    pendingDeletions = diff.missingLocally
-                }
                 if (diff.incompleteInSheet.isNotEmpty()) {
                     incompleteEntries = diff.incompleteInSheet
                 }
 
-                val summary = "Synced: ${diff.toInsert.size} added, ${diff.toUpdate.size} updated"
-                snackbarHostState.showSnackbar(summary)
+                val tooManyMissing = diff.missingLocally.size > maxOf(3, students.size / 10)
+                if (tooManyMissing) {
+                    snackbarHostState.showSnackbar(
+                        "${diff.missingLocally.size} students on this phone are missing from the sheet — too many to be safe, so nobody was deleted. Check Tabulation_Sheet."
+                    )
+                } else {
+                    if (diff.missingLocally.isNotEmpty()) {
+                        pendingDeletions = diff.missingLocally
+                    }
+                    val summary = "Synced: ${diff.toInsert.size} added, ${diff.toUpdate.size} updated"
+                    snackbarHostState.showSnackbar(summary)
+                }
             } else {
                 snackbarHostState.showSnackbar(result.exceptionOrNull()?.message ?: "Sync failed")
             }
@@ -304,7 +318,7 @@ fun StudentsTab(
                             onDelete = { 
                                 coroutineScope.launch {
                                     viewModel.snapshotAndDeleteStudent(it)
-                                    val result = snackbarHostState.showSnackbar("Student deleted", "Undo", duration = SnackbarDuration.Short)
+                                    val result = snackbarHostState.showSnackbar("Student deleted", "Undo", duration = SnackbarDuration.Long)
                                     if (result == SnackbarResult.ActionPerformed) {
                                         viewModel.undoLastDelete()
                                     }
@@ -419,8 +433,8 @@ fun StudentsTab(
                     val toDelete = pendingDeletions
                     pendingDeletions = emptyList()
                     coroutineScope.launch {
-                        toDelete.forEach { viewModel.snapshotAndDeleteStudent(it) }
-                        val result = snackbarHostState.showSnackbar("${toDelete.size} student(s) deleted", "Undo", duration = SnackbarDuration.Short)
+                        viewModel.snapshotAndDeleteStudents(toDelete)
+                        val result = snackbarHostState.showSnackbar("${toDelete.size} student(s) deleted", "Undo", duration = SnackbarDuration.Long)
                         if (result == SnackbarResult.ActionPerformed) {
                             viewModel.undoLastDelete()
                         }

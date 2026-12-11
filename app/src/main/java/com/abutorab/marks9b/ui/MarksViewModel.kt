@@ -100,6 +100,10 @@ class MarksViewModel(
         repository.saveMarks(marks)
     }
 
+    fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?) = viewModelScope.launch {
+        repository.markSyncedIfUnchanged(id, mcq, written, practical)
+    }
+
     fun importStudentsFromCsv(yearId: Int, uri: android.net.Uri, context: android.content.Context) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
         try {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
@@ -133,40 +137,71 @@ class MarksViewModel(
         for (term in terms) {
             subjects.addAll(repository.getSubjectsForTerm(term.id).first())
         }
+        val marks = repository.getMarksForYearOnce(year.id)
         undoAction = {
             repository.insertYear(year)
             terms.forEach { repository.insertTerm(it) }
             students.forEach { repository.insertStudent(it) }
             subjects.forEach { repository.insertSubject(it) }
+            if (marks.isNotEmpty()) {
+                repository.saveMarks(marks)
+            }
         }
         repository.deleteYear(year)
     }
 
     suspend fun snapshotAndDeleteTerm(term: TermEntity) {
         val subjects = repository.getSubjectsForTerm(term.id).first()
+        val marks = repository.getMarksForTermOnce(term.id)
         undoAction = {
             repository.insertTerm(term)
             subjects.forEach { repository.insertSubject(it) }
+            if (marks.isNotEmpty()) {
+                repository.saveMarks(marks)
+            }
         }
         repository.deleteTerm(term)
     }
 
     suspend fun snapshotAndDeleteStudent(student: StudentEntity) {
-        undoAction = { repository.insertStudent(student) }
+        val marks = repository.getMarksForStudentOnce(student.id)
+        undoAction = {
+            repository.insertStudent(student)
+            if (marks.isNotEmpty()) {
+                repository.saveMarks(marks)
+            }
+        }
         repository.deleteStudent(student)
     }
 
+    suspend fun snapshotAndDeleteStudents(students: List<StudentEntity>) {
+        if (students.isEmpty()) return
+        val marks = students.flatMap { repository.getMarksForStudentOnce(it.id) }
+        undoAction = {
+            students.forEach { repository.insertStudent(it) }
+            if (marks.isNotEmpty()) {
+                repository.saveMarks(marks)
+            }
+        }
+        students.forEach { repository.deleteStudent(it) }
+    }
+
     suspend fun snapshotAndDeleteSubject(subject: SubjectEntity) {
-        undoAction = { repository.insertSubject(subject) }
+        val marks = repository.getMarksForSubjectOnce(subject.id)
+        undoAction = {
+            repository.insertSubject(subject)
+            if (marks.isNotEmpty()) {
+                repository.saveMarks(marks)
+            }
+        }
         repository.deleteSubject(subject)
     }
 
     fun undoLastDelete() {
-        undoAction?.let { action ->
-            viewModelScope.launch {
-                action()
-                undoAction = null
-            }
+        val action = undoAction ?: return
+        undoAction = null
+        viewModelScope.launch {
+            action()
         }
     }
 }

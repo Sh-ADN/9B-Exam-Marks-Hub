@@ -78,9 +78,24 @@ interface MarkDao {
     @Query("SELECT * FROM marks WHERE subjectId IN (SELECT id FROM subjects WHERE termId = :termId)")
     fun getMarksForTerm(termId: Int): Flow<List<MarkEntity>>
 
+    @Query("SELECT * FROM marks WHERE studentId = :studentId")
+    suspend fun getMarksForStudentOnce(studentId: Int): List<MarkEntity>
+
+    @Query("SELECT * FROM marks WHERE subjectId = :subjectId")
+    suspend fun getMarksForSubjectOnce(subjectId: Int): List<MarkEntity>
+
+    @Query("SELECT * FROM marks WHERE subjectId IN (SELECT id FROM subjects WHERE termId = :termId)")
+    suspend fun getMarksForTermOnce(termId: Int): List<MarkEntity>
+
+    @Query("SELECT * FROM marks WHERE subjectId IN (SELECT id FROM subjects WHERE termId IN (SELECT id FROM terms WHERE yearId = :yearId))")
+    suspend fun getMarksForYearOnce(yearId: Int): List<MarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMark(mark: MarkEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMarks(marks: List<MarkEntity>)
+
+    @Query("UPDATE marks SET isSynced = 1 WHERE id = :id AND mcqMarks IS :mcq AND writtenMarks IS :written AND practicalMarks IS :practical")
+    suspend fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?): Int
 }
