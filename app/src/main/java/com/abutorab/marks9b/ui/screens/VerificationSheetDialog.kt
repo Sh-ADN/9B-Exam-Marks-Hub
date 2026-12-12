@@ -268,7 +268,10 @@ private fun LedgerGrid(
         return
     }
     val columns = rolls.chunked(ROWS_PER_COLUMN)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(16.dp)) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp)
+    ) {
         columns.forEach { columnRolls ->
             LedgerColumn(columnRolls, studentByRoll, marksByStudent, useBengali, showTotal, zoom)
         }
