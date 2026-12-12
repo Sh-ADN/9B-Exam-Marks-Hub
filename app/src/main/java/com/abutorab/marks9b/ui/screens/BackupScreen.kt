@@ -2,6 +2,7 @@ package com.abutorab.marks9b.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
@@ -57,11 +62,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abutorab.marks9b.data.local.AutoBackupInfo
 import com.abutorab.marks9b.data.local.BackupManager
 import com.abutorab.marks9b.data.local.BackupSummary
+import com.abutorab.marks9b.data.local.ErrorLog
 import com.abutorab.marks9b.data.local.MarksDatabase
 import com.abutorab.marks9b.data.local.RestoreResult
 import com.abutorab.marks9b.ui.MarksViewModel
@@ -71,6 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -150,12 +158,26 @@ fun BackupScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pendingCopySourceFile by remember { mutableStateOf<File?>(null) }
     var pendingEmergencyFile by remember { mutableStateOf<File?>(null) }
+    var errorLogText by remember { mutableStateOf("") }
+    var showClearErrorLogDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         autoBackups = viewModel.listAutoBackups()
         emergencyCopies = loadEmergencyCopies(context)
         lastSafetyCopyError = withContext(Dispatchers.IO) {
             MarksDatabase.getLastSafetyCopyError(context)
+        }
+        errorLogText = withContext(Dispatchers.IO) {
+            ErrorLog.read()
+        }
+    }
+
+    val last40ErrorLogLines = remember(errorLogText) {
+        if (errorLogText.isBlank()) ""
+        else {
+            val rawLines = errorLogText.lines()
+            val trimmed = if (rawLines.isNotEmpty() && rawLines.last().isEmpty()) rawLines.dropLast(1) else rawLines
+            trimmed.takeLast(40).joinToString("\n")
         }
     }
 
@@ -258,7 +280,44 @@ fun BackupScreen(
                         duration = SnackbarDuration.Short
                     )
                 }.onFailure { err ->
+                    ErrorLog.log("Backup", "Failed to save emergency copy of ${sourceFile.name}", err)
                     errorMessage = err.message ?: "Failed to save copy of ${sourceFile.name}."
+                }
+            } finally {
+                isBusy = false
+                busyLabel = null
+            }
+        }
+    }
+
+    val saveErrorLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isBusy = true
+            busyLabel = "Saving error log..."
+            try {
+                val saveResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val content = ErrorLog.read()
+                        val outStream = context.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Could not open destination file for writing.")
+                        outStream.use { out ->
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        }
+                    }
+                }
+                saveResult.onSuccess {
+                    snackbarHostState.showSnackbar(
+                        message = "Error log saved.",
+                        duration = SnackbarDuration.Short
+                    )
+                }.onFailure { err ->
+                    ErrorLog.log("Backup", "Failed to save error log copy: ${err.message ?: err::class.java.simpleName}", err)
+                    errorLogText = withContext(Dispatchers.IO) { ErrorLog.read() }
+                    errorMessage = err.message ?: "Failed to save error log."
                 }
             } finally {
                 isBusy = false
@@ -663,6 +722,102 @@ fun BackupScreen(
                             }
                         }
                     }
+
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Error log",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (last40ErrorLogLines.isEmpty()) {
+                                    Text(
+                                        text = "No errors recorded",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    SelectionContainer {
+                                        Text(
+                                            text = last40ErrorLogLines,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val fileName = "MarksHub-errors-${LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)}.txt"
+                                            saveErrorLogLauncher.launch(fileName)
+                                        },
+                                        enabled = !isBusy && last40ErrorLogLines.isNotEmpty(),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("save_error_log_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Save a copy")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showClearErrorLogDialog = true },
+                                        enabled = !isBusy && last40ErrorLogLines.isNotEmpty(),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("clear_error_log_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -756,6 +911,37 @@ fun BackupScreen(
                     modifier = Modifier.testTag("dismiss_backup_error_button")
                 ) {
                     Text("OK")
+                }
+            }
+        )
+    }
+
+    if (showClearErrorLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearErrorLogDialog = false },
+            title = { Text("Clear error log?") },
+            text = { Text("This deletes all recorded error and crash messages on this phone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearErrorLogDialog = false
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { ErrorLog.clear() }
+                            errorLogText = ""
+                            snackbarHostState.showSnackbar(
+                                message = "Error log cleared.",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_clear_error_log_button")
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearErrorLogDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )

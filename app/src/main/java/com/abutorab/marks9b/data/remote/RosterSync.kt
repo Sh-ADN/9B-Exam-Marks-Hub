@@ -4,6 +4,7 @@ import com.abutorab.marks9b.data.local.entity.OptionalType
 import com.abutorab.marks9b.data.local.entity.Religion
 import com.abutorab.marks9b.data.local.entity.StudentEntity
 import com.abutorab.marks9b.data.local.entity.StudentGroup
+import com.abutorab.marks9b.ui.screens.MAX_REASONABLE_ROLL
 
 data class InvalidRosterEntry(
     val entry: SheetsSyncService.RosterEntry,
@@ -64,6 +65,17 @@ object RosterSync {
                         )
                     )
                 }
+                continue
+            }
+
+            if (rawEntry.roll > MAX_REASONABLE_ROLL) {
+                invalidRowCount++
+                invalidEntries.add(
+                    InvalidRosterEntry(
+                        entry = rawEntry,
+                        reasons = listOf("larger than $MAX_REASONABLE_ROLL — check Tabulation_Sheet")
+                    )
+                )
                 continue
             }
 

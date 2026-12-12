@@ -171,7 +171,7 @@ private fun ControlStrip(
     onZoomIn: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -181,7 +181,7 @@ private fun ControlStrip(
             Switch(checked = showTotal, onCheckedChange = onShowTotalChange, modifier = Modifier.padding(start = 6.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onZoomOut, enabled = zoomIndex > 0, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onZoomOut, enabled = zoomIndex > 0, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out")
             }
             Text(
@@ -190,7 +190,7 @@ private fun ControlStrip(
                 modifier = Modifier.width(36.dp),
                 textAlign = TextAlign.Center
             )
-            IconButton(onClick = onZoomIn, enabled = zoomIndex < ZOOM_LEVELS.lastIndex, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onZoomIn, enabled = zoomIndex < ZOOM_LEVELS.lastIndex, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in")
             }
         }

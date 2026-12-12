@@ -36,7 +36,9 @@ import com.abutorab.marks9b.data.local.entity.SubjectEntity
 import com.abutorab.marks9b.ui.MarksViewModel
 import kotlinx.coroutines.flow.flowOf
 
-private val DarkRed = Color(0xFFB71C1C)
+private val DarkRed: Color
+    @Composable
+    get() = if (com.abutorab.marks9b.ui.components.LocalThemeIsDark.current) Color(0xFFFF8A80) else Color(0xFFB71C1C)
 
 private data class CombinedColumnSlot(val sheetRole: String, val applicabilityValue: String?, val label: String, val width: Dp)
 
@@ -52,16 +54,22 @@ private fun columnWidthFor(subjectsInGroup: List<SubjectEntity>): Dp {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () -> Unit) {
-    val terms by viewModel.getTermsForYear(yearId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val termsFlow = remember(yearId) { viewModel.getTermsForYear(yearId) }
+    val terms by termsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val midTerm = terms.find { it.examPeriod == ExamPeriod.MID_TERM.name }
     val annualTerm = terms.find { it.examPeriod == ExamPeriod.ANNUAL.name }
 
-    val students by viewModel.getStudentsForYear(yearId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val studentsFlow = remember(yearId) { viewModel.getStudentsForYear(yearId) }
+    val students by studentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val midSubjects by (midTerm?.id?.let { viewModel.getSubjectsForTerm(it) } ?: flowOf(emptyList())).collectAsStateWithLifecycle(initialValue = emptyList())
-    val midMarks by (midTerm?.id?.let { viewModel.getMarksForTerm(it) } ?: flowOf(emptyList())).collectAsStateWithLifecycle(initialValue = emptyList())
-    val annualSubjects by (annualTerm?.id?.let { viewModel.getSubjectsForTerm(it) } ?: flowOf(emptyList())).collectAsStateWithLifecycle(initialValue = emptyList())
-    val annualMarks by (annualTerm?.id?.let { viewModel.getMarksForTerm(it) } ?: flowOf(emptyList())).collectAsStateWithLifecycle(initialValue = emptyList())
+    val midSubjectsFlow = remember(midTerm?.id) { midTerm?.id?.let { viewModel.getSubjectsForTerm(it) } ?: flowOf(emptyList()) }
+    val midSubjects by midSubjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val midMarksFlow = remember(midTerm?.id) { midTerm?.id?.let { viewModel.getMarksForTerm(it) } ?: flowOf(emptyList()) }
+    val midMarks by midMarksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val annualSubjectsFlow = remember(annualTerm?.id) { annualTerm?.id?.let { viewModel.getSubjectsForTerm(it) } ?: flowOf(emptyList()) }
+    val annualSubjects by annualSubjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val annualMarksFlow = remember(annualTerm?.id) { annualTerm?.id?.let { viewModel.getMarksForTerm(it) } ?: flowOf(emptyList()) }
+    val annualMarks by annualMarksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val midResults = remember(students, midSubjects, midMarks) { TabulationEngine.compute(students, midSubjects, midMarks) }
     val annualResults = remember(students, annualSubjects, annualMarks) { TabulationEngine.compute(students, annualSubjects, annualMarks) }
@@ -236,8 +244,8 @@ fun CombinedTabulationScreen(yearId: Int, viewModel: MarksViewModel, onBack: () 
                                 val midResult = midResults.find { it.student.id == student.id }
                                 val annualResult = annualResults.find { it.student.id == student.id }
                                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                    StackedRow("অর্ধ", student.roll, student.name, midResult, columnSlots, horizontalScrollState)
-                                    StackedRow("বার্ষিক", student.roll, student.name, annualResult, columnSlots, horizontalScrollState)
+                                    StackedRow("অর্ধ", student.roll, student.name, midResult, columnSlots, horizontalScrollState, zoom = zoom)
+                                    StackedRow("বার্ষিক", student.roll, student.name, annualResult, columnSlots, horizontalScrollState, zoom = zoom)
                                 }
                             } else {
                                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
@@ -267,7 +275,7 @@ private fun StackedRow(
 ) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         DataCell(roll.toString(), 44.dp, zoom = zoom)
-        Column(modifier = Modifier.width(120.dp).padding(horizontal = 4.dp)) {
+        Column(modifier = Modifier.width(120.dp * zoom).padding(horizontal = 4.dp)) {
             Text(name, style = MaterialTheme.typography.bodyMedium,
             fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoom, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (isMissing) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface)
             Text(periodLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

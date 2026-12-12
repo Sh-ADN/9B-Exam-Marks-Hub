@@ -30,7 +30,8 @@ fun TermListScreen(
     onNavigateToTermDetail: (Int) -> Unit,
     onNavigateToCombined: () -> Unit
 ) {
-    val terms by viewModel.getTermsForYear(yearId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val termsFlow = remember(yearId) { viewModel.getTermsForYear(yearId) }
+    val terms by termsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showAddDialog by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }

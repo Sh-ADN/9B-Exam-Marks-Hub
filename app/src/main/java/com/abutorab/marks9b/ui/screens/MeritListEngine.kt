@@ -62,25 +62,12 @@ object MeritListEngine {
 
         val ranked = eligible
             .map { result ->
-                val betterCount = eligible.count {
-                    if (it.failedCount < result.failedCount) {
-                        true
-                    } else if (it.failedCount == result.failedCount) {
-                        if (result.failedCount == 0) {
-                            val itGpa = it.gpa ?: 0.0
-                            val resultGpa = result.gpa ?: 0.0
-                            if (itGpa > resultGpa) true
-                            else if (itGpa == resultGpa && it.grandTotal > result.grandTotal) true
-                            else if (itGpa == resultGpa && it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        } else {
-                            if (it.grandTotal > result.grandTotal) true
-                            else if (it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        }
-                    } else {
-                        false
-                    }
+                val subjectKey = RankKey(result.failedCount, result.gpa ?: 0.0, result.grandTotal.toDouble(), result.student.roll)
+                val betterCount = eligible.count { other ->
+                    TabulationEngine.ranksAhead(
+                        RankKey(other.failedCount, other.gpa ?: 0.0, other.grandTotal.toDouble(), other.student.roll),
+                        subjectKey
+                    )
                 }
                 MeritListEntry(
                     rank = betterCount + 1,

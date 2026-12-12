@@ -41,28 +41,33 @@ object TabulationDisplay {
     // else shows that student's own actual subject, not the merged slot label.
     fun bengaliSubjectName(subject: SubjectEntity): String {
         if (subject.sheetRole == SheetRole.RELIGION.name) return "ধর্মীয় শিক্ষা"
-        return when (subject.name) {
-            "Bangla 1st Paper" -> "বাংলা ১ম"
-            "Bangla 2nd Paper" -> "বাংলা ২য়"
-            "English 1st Paper" -> "ইংরেজি ১ম"
-            "English 2nd Paper" -> "ইংরেজি ২য়"
-            "Mathematics" -> "গণিত"
-            "Information & Communication Technology" -> "তথ্য ও যোগাযোগ প্রযুক্তি"
-            "Bangladesh & Global Studies" -> "বাংলাদেশ ও বিশ্বপরিচয়"
-            "General Science" -> "সাধারণ বিজ্ঞান"
-            "Physics" -> "পদার্থ বিজ্ঞান"
-            "Chemistry" -> "রসায়ন বিজ্ঞান"
-            "Biology" -> "জীব বিজ্ঞান"
-            "Accounting" -> "হিসাব বিজ্ঞান"
-            "Finance" -> "ফাইন্যান্স ও ব্যাংকিং"
-            "B. Entrepreneurship" -> "ব্যবসায় উদ্যোগ"
-            "History" -> "ইতিহাস"
-            "Geography" -> "ভূগোল"
-            "Civics" -> "পৌরনীতি"
-            "Higher Mathematics" -> "উচ্চতর গণিত"
-            "Agriculture Studies" -> "কৃষি শিক্ষা"
-            else -> subject.name
-        }
+        return bengaliSubjectLabel(subject.name)
+    }
+
+    fun bengaliSubjectLabel(name: String): String = when (name) {
+        "Bangla 1st Paper" -> "বাংলা ১ম"
+        "Bangla 2nd Paper" -> "বাংলা ২য়"
+        "English 1st Paper" -> "ইংরেজি ১ম"
+        "English 2nd Paper" -> "ইংরেজি ২য়"
+        "Mathematics" -> "গণিত"
+        "Islam Religion and Moral Education" -> "ইসলাম"
+        "Hindu Religion and Moral Education" -> "হিন্দু"
+        "Buddhist Religion and Moral Education" -> "বৌদ্ধ"
+        "Bangladesh & Global Studies" -> "বাংলাদেশ ও বিশ্বপরিচয়"
+        "General Science" -> "সাধারণ বিজ্ঞান"
+        "Physics" -> "পদার্থ বিজ্ঞান"
+        "Chemistry" -> "রসায়ন বিজ্ঞান"
+        "Biology" -> "জীব বিজ্ঞান"
+        "Accounting" -> "হিসাব বিজ্ঞান"
+        "Finance" -> "ফাইন্যান্স ও ব্যাংকিং"
+        "B. Entrepreneurship" -> "ব্যবসায় উদ্যোগ"
+        "History" -> "ইতিহাস"
+        "Geography" -> "ভূগোল"
+        "Civics" -> "পৌরনীতি"
+        "Higher Mathematics" -> "উচ্চতর গণিত"
+        "Agriculture Studies" -> "কৃষি শিক্ষা"
+        "Information & Communication Technology" -> "তথ্য ও যোগাযোগ প্রযুক্তি"
+        else -> name
     }
 
     // Splits BGS and General Science into separate columns even though they

@@ -2,9 +2,11 @@
 
 package com.abutorab.marks9b.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -28,11 +30,15 @@ private val topNOptions = listOf(5, 10, 20, 0) // 0 == "All"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MeritListScreen(termId: Int, viewModel: MarksViewModel, onBack: () -> Unit) {
-    val term by viewModel.getTermById(termId).collectAsStateWithLifecycle(initialValue = null)
+    val termFlow = remember(termId) { viewModel.getTermById(termId) }
+    val term by termFlow.collectAsStateWithLifecycle(initialValue = null)
     val currentTerm = term ?: return
-    val students by viewModel.getStudentsForYear(currentTerm.yearId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val marks by viewModel.getMarksForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val studentsFlow = remember(currentTerm.yearId) { viewModel.getStudentsForYear(currentTerm.yearId) }
+    val students by studentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val marksFlow = remember(termId) { viewModel.getMarksForTerm(termId) }
+    val marks by marksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val results = remember(students, subjects, marks) { TabulationEngine.compute(students, subjects, marks) }
 
@@ -188,7 +194,7 @@ private fun FilterPanel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> ChipRow(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         options.forEach { (value, label) ->
             FilterChip(
                 selected = value == selected,

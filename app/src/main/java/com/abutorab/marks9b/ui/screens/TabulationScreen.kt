@@ -47,11 +47,15 @@ private fun columnWidthFor(subjectsInGroup: List<SubjectEntity>): Dp {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TabulationScreen(termId: Int, viewModel: MarksViewModel, onNavigateToMarksheet: (Int) -> Unit, onBack: () -> Unit) {
-    val term by viewModel.getTermById(termId).collectAsStateWithLifecycle(initialValue = null)
+    val termFlow = remember(termId) { viewModel.getTermById(termId) }
+    val term by termFlow.collectAsStateWithLifecycle(initialValue = null)
     val currentTerm = term ?: return
-    val students by viewModel.getStudentsForYear(currentTerm.yearId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val marks by viewModel.getMarksForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val studentsFlow = remember(currentTerm.yearId) { viewModel.getStudentsForYear(currentTerm.yearId) }
+    val students by studentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val marksFlow = remember(termId) { viewModel.getMarksForTerm(termId) }
+    val marks by marksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val results = remember(students, subjects, marks) {
         TabulationEngine.compute(students, subjects, marks)

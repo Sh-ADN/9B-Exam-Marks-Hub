@@ -12,14 +12,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,10 +62,12 @@ fun TermDetailScreen(
         PreferencesHelper.saveLastOpenedTerm(context, termId)
     }
 
-    val term by viewModel.getTermById(termId).collectAsStateWithLifecycle(initialValue = null)
+    val termFlow = remember(termId) { viewModel.getTermById(termId) }
+    val term by termFlow.collectAsStateWithLifecycle(initialValue = null)
     if (term == null) return
     val yearId = term!!.yearId
-    val year by viewModel.getYearById(yearId).collectAsStateWithLifecycle(initialValue = null)
+    val yearFlow = remember(yearId) { viewModel.getYearById(yearId) }
+    val year by yearFlow.collectAsStateWithLifecycle(initialValue = null)
     
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Students", "Subjects", "Marks")
@@ -95,13 +100,13 @@ fun TermDetailScreen(
                     actions = {
                         com.abutorab.marks9b.ui.components.ThemeToggleButton()
                         IconButton(onClick = { onNavigateToDashboard(termId) }) {
-                            Icon(Icons.Default.Info, contentDescription = "View Dashboard")
+                            Icon(Icons.Default.Dashboard, contentDescription = "View Dashboard")
                         }
                         IconButton(onClick = { onNavigateToTabulation(termId) }) {
-                            Icon(Icons.Default.DateRange, contentDescription = "View Tabulation")
+                            Icon(Icons.Default.TableChart, contentDescription = "View Tabulation")
                         }
                         IconButton(onClick = { onNavigateToMeritList(termId) }) {
-                            Icon(Icons.Default.List, contentDescription = "View Merit List")
+                            Icon(Icons.Default.Leaderboard, contentDescription = "View Merit List")
                         }
                         if (selectedTabIndex == 0 && year?.sheetId == null) {
                             var showMenu by remember { mutableStateOf(false) }
@@ -170,8 +175,10 @@ fun StudentsTab(
     coroutineScope: kotlinx.coroutines.CoroutineScope,
     onNavigateToMarksheet: (Int) -> Unit
 ) {
-    val year by viewModel.getYearById(yearId).collectAsStateWithLifecycle(initialValue = null)
-    val students by viewModel.getStudentsForYear(yearId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val yearFlow = remember(yearId) { viewModel.getYearById(yearId) }
+    val year by yearFlow.collectAsStateWithLifecycle(initialValue = null)
+    val studentsFlow = remember(yearId) { viewModel.getStudentsForYear(yearId) }
+    val students by studentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showAddSheet by remember { mutableStateOf(false) }
     var studentToEdit by remember { mutableStateOf<StudentEntity?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -332,6 +339,9 @@ fun StudentsTab(
             .filterValues { it.size > 1 }
             .toSortedMap()
     }
+    val oversizedRollStudents = remember(students) {
+        students.filter { it.roll > MAX_REASONABLE_ROLL }.sortedBy { it.roll }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (duplicateRollGroups.isNotEmpty()) {
@@ -351,6 +361,28 @@ fun StudentsTab(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(12.dp)
                 )
+            }
+        }
+        if (oversizedRollStudents.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    oversizedRollStudents.forEach { student ->
+                        Text(
+                            text = "Roll ${student.roll} (${student.name}) is above $MAX_REASONABLE_ROLL — tabulation screens will be very long.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
             }
         }
         if (students.isNotEmpty()) {
@@ -651,7 +683,8 @@ fun StudentsTab(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SubjectsTab(termId: Int, viewModel: MarksViewModel) {
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val compulsory = subjects.filter { it.applicabilityType == com.abutorab.marks9b.data.local.entity.ApplicabilityType.ALL.name }
     val religion = subjects.filter { it.applicabilityType == com.abutorab.marks9b.data.local.entity.ApplicabilityType.RELIGION.name }
@@ -785,7 +818,8 @@ fun SubjectListRow(subject: com.abutorab.marks9b.data.local.entity.SubjectEntity
 
 @Composable
 fun MarksTab(termId: Int, viewModel: MarksViewModel, onNavigateToMarksEntry: (Int, Int) -> Unit) {
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val compulsory = subjects.filter { it.applicabilityType == com.abutorab.marks9b.data.local.entity.ApplicabilityType.ALL.name }
     val religion = subjects.filter { it.applicabilityType == com.abutorab.marks9b.data.local.entity.ApplicabilityType.RELIGION.name }
@@ -866,6 +900,7 @@ fun StudentForm(
     var religion by remember { mutableStateOf(Religion.fromCode(initialStudent?.religion ?: Religion.ISLAM.code)) }
     var group by remember { mutableStateOf(StudentGroup.fromCode(initialStudent?.group ?: StudentGroup.SCIENCE.code)) }
     var optional by remember { mutableStateOf(OptionalType.fromCode(initialStudent?.optionalType ?: OptionalType.HIGHER_MATH.code)) }
+    var pendingLargeRollStudent by remember { mutableStateOf<StudentEntity?>(null) }
 
     val parsedRoll = roll.trim().toIntOrNull()
     val conflictingStudent = remember(parsedRoll, existingStudents, initialStudent?.id) {
@@ -913,13 +948,16 @@ fun StudentForm(
             onClick = {
                 val rollInt = roll.trim().toIntOrNull() ?: 0
                 if (name.isNotBlank() && rollInt > 0 && conflictingStudent == null) {
-                    onSubmit(
-                        StudentEntity(
-                            id = initialStudent?.id ?: 0,
-                            yearId = yearId, roll = rollInt, name = name.trim(),
-                            religion = religion.code, group = group.code, optionalType = optional.code
-                        )
+                    val student = StudentEntity(
+                        id = initialStudent?.id ?: 0,
+                        yearId = yearId, roll = rollInt, name = name.trim(),
+                        religion = religion.code, group = group.code, optionalType = optional.code
                     )
+                    if (rollInt > MAX_REASONABLE_ROLL) {
+                        pendingLargeRollStudent = student
+                    } else {
+                        onSubmit(student)
+                    }
                 }
             },
             modifier = Modifier.align(Alignment.End)
@@ -927,6 +965,29 @@ fun StudentForm(
             Text("Save")
         }
         Spacer(Modifier.height(32.dp))
+    }
+
+    val confirmLargeRoll = pendingLargeRollStudent
+    if (confirmLargeRoll != null) {
+        AlertDialog(
+            onDismissRequest = { pendingLargeRollStudent = null },
+            text = {
+                Text("Roll ${confirmLargeRoll.roll} is above $MAX_REASONABLE_ROLL and will make the tabulation very long. Save anyway?")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingLargeRollStudent = null
+                    onSubmit(confirmLargeRoll)
+                }) {
+                    Text("Save anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingLargeRollStudent = null }) {
+                    Text("Change")
+                }
+            }
+        )
     }
 }
 

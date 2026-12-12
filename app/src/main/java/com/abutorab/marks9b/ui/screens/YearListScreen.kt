@@ -45,7 +45,8 @@ fun YearListScreen(
     viewModel: MarksViewModel,
     onNavigateToTerms: (Int) -> Unit
 ) {
-    val years by viewModel.getAllYears().collectAsStateWithLifecycle(initialValue = emptyList())
+    val yearsFlow = remember { viewModel.getAllYears() }
+    val years by yearsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showAddDialog by remember { mutableStateOf(false) }
     var yearToEdit by remember { mutableStateOf<YearEntity?>(null) }
     var yearIdPendingUnsyncPrompt by remember { mutableStateOf<Int?>(null) }

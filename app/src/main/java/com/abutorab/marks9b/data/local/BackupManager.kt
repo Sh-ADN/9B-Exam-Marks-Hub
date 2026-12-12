@@ -207,6 +207,7 @@ class BackupManager(context: Context) {
                 )
             )
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "validateAndSummarize failed: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(Exception(e.message ?: "Invalid backup file.", e))
         }
     }
@@ -215,6 +216,7 @@ class BackupManager(context: Context) {
         val validated = try {
             parseAndValidateBackup(json)
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "restoreFromJson validation failed: ${e.message ?: e::class.java.simpleName}", e)
             return@withContext RestoreResult.Error(e.message ?: "Invalid backup file.")
         }
 
@@ -239,6 +241,7 @@ class BackupManager(context: Context) {
             }
             RestoreResult.Success(validated.counts)
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "restoreFromJson failed: ${e.message ?: e::class.java.simpleName}", e)
             RestoreResult.Error("Failed to restore database: ${e.message ?: "Unknown database error"}")
         }
     }
@@ -250,7 +253,9 @@ class BackupManager(context: Context) {
         try {
             val dir = File(appContext.filesDir, AUTO_BACKUP_DIR)
             if (!dir.exists() && !dir.mkdirs()) {
-                return@withContext Result.failure(IllegalStateException("Could not create auto-backup folder."))
+                val err = IllegalStateException("Could not create auto-backup folder.")
+                ErrorLog.log("Backup", "autoBackup($reason) failed: ${err.message}", err)
+                return@withContext Result.failure(err)
             }
             val safeReason = reason.lowercase()
                 .replace(Regex("[^a-z0-9_-]"), "-")
@@ -273,6 +278,7 @@ class BackupManager(context: Context) {
             pruneOldAutoBackups(dir, keepFile = targetFile)
             Result.success(targetFile)
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "autoBackup($reason) exception: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(Exception(e.message ?: "Unknown error", e))
         }
     }
@@ -298,7 +304,9 @@ class BackupManager(context: Context) {
         var toDeleteCount = existing.size - MAX_AUTO_BACKUPS
         for (entry in othersOldestFirst) {
             if (toDeleteCount <= 0) break
-            if (runCatching { entry.file.delete() }.getOrDefault(false)) {
+            if (runCatching { entry.file.delete() }
+                    .onFailure { ErrorLog.log("Backup", "Failed to prune old backup ${entry.file.name}", it) }
+                    .getOrDefault(false)) {
                 toDeleteCount--
             }
         }
@@ -324,6 +332,8 @@ class BackupManager(context: Context) {
                 val rawReason = match.groupValues[3]
                 val parsedLocalDateTime = runCatching {
                     LocalDateTime.parse("$datePart-$timePart", AUTO_BACKUP_TS_FORMATTER)
+                }.onFailure {
+                    ErrorLog.log("Backup", "Failed to parse auto-backup filename timestamp: ${file.name}", it)
                 }.getOrNull()
 
                 val displayDate = parsedLocalDateTime?.format(DISPLAY_DATE_FORMATTER)
@@ -365,6 +375,7 @@ class BackupManager(context: Context) {
         try {
             Result.success(file.readText(Charsets.UTF_8))
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "readAutoBackup(${file.name}) failed: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(Exception("Failed to read automatic backup: ${e.message ?: "Unknown error"}", e))
         }
     }
@@ -635,7 +646,9 @@ class BackupManager(context: Context) {
             LocalDateTime.ofInstant(Instant.parse(iso), ZoneId.systemDefault())
                 .format(DISPLAY_DATE_FORMATTER)
         }
-        return parsed.getOrElse { iso }
+        return parsed.onFailure {
+            ErrorLog.log("Backup", "Could not parse backup timestamp '$iso'", it)
+        }.getOrElse { iso }
     }
 
     private fun formatReason(raw: String): String {

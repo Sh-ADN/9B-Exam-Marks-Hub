@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Icon
@@ -72,12 +73,14 @@ import com.abutorab.marks9b.ui.theme.Marks9bTheme
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.lifecycleScope
 import com.abutorab.marks9b.data.local.BackupManager
+import com.abutorab.marks9b.data.local.ErrorLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    ErrorLog.init(applicationContext)
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
 
@@ -89,11 +92,19 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       val systemTheme = androidx.compose.foundation.isSystemInDarkTheme()
-      var isDarkTheme by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(systemTheme) }
+      var isDarkTheme by androidx.compose.runtime.remember {
+          androidx.compose.runtime.mutableStateOf(
+              com.abutorab.marks9b.data.local.PreferencesHelper.getDarkTheme(applicationContext) ?: systemTheme
+          )
+      }
 
       androidx.compose.runtime.CompositionLocalProvider(
           com.abutorab.marks9b.ui.components.LocalThemeIsDark provides isDarkTheme,
-          com.abutorab.marks9b.ui.components.LocalThemeToggle provides { isDarkTheme = !isDarkTheme }
+          com.abutorab.marks9b.ui.components.LocalThemeToggle provides {
+              val next = !isDarkTheme
+              isDarkTheme = next
+              com.abutorab.marks9b.data.local.PreferencesHelper.saveDarkTheme(applicationContext, next)
+          }
       ) {
         Marks9bTheme(darkTheme = isDarkTheme) {
           val viewModel: MarksViewModel = viewModel(factory = MarksViewModelFactory(application, repository))
@@ -309,8 +320,10 @@ fun HomeScreen(
     onNavigateToBackup: () -> Unit
 ) {
   val context = LocalContext.current
-  val activeTermContext by viewModel.getActiveTermContext(context).collectAsStateWithLifecycle(initialValue = null)
-  val years by viewModel.getAllYears().collectAsStateWithLifecycle(initialValue = emptyList())
+  val activeTermContextFlow = remember(context) { viewModel.getActiveTermContext(context) }
+  val activeTermContext by activeTermContextFlow.collectAsStateWithLifecycle(initialValue = null)
+  val yearsFlow = remember { viewModel.getAllYears() }
+  val years by yearsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
   Scaffold(
     topBar = {

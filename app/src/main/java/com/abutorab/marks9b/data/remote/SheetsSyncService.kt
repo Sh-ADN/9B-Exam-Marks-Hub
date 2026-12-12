@@ -1,6 +1,7 @@
 package com.abutorab.marks9b.data.remote
 
 import com.abutorab.marks9b.BuildConfig
+import com.abutorab.marks9b.data.local.ErrorLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -78,11 +79,13 @@ object SheetsSyncService {
                             }
                         } else {
                             val scriptMessage = responseJson.optString("message", "Unknown error from script")
+                            ErrorLog.log("SheetsSync", "export failed tab=$tabName processed=$processedCount/$totalCount: $scriptMessage")
                             return@withContext Result.failure(
                                 Exception("Exported $processedCount of $totalCount. Stopped: $scriptMessage")
                             )
                         }
                     } else {
+                        ErrorLog.log("SheetsSync", "export failed tab=$tabName processed=$processedCount/$totalCount: HTTP $responseCode")
                         return@withContext Result.failure(
                             Exception("Exported $processedCount of $totalCount. Stopped: HTTP error code: $responseCode")
                         )
@@ -96,6 +99,7 @@ object SheetsSyncService {
             throw e
         } catch (e: Exception) {
             val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+            ErrorLog.log("SheetsSync", "export exception tab=$tabName processed=$processedCount/$totalCount: $reason", e)
             Result.failure(Exception("Exported $processedCount of $totalCount. Stopped: $reason", e))
         }
     }
@@ -199,12 +203,16 @@ object SheetsSyncService {
                     }
                     Result.success(importEntries)
                 } else {
-                    Result.failure(Exception(responseJson.optString("message", "Unknown error from script")))
+                    val scriptMessage = responseJson.optString("message", "Unknown error from script")
+                    ErrorLog.log("SheetsSync", "import failed tab=$tabName: $scriptMessage")
+                    Result.failure(Exception(scriptMessage))
                 }
             } else {
+                ErrorLog.log("SheetsSync", "import failed tab=$tabName: HTTP $responseCode")
                 Result.failure(Exception("HTTP error code: $responseCode"))
             }
         } catch (e: Exception) {
+            ErrorLog.log("SheetsSync", "import exception tab=$tabName: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(e)
         }
     }
@@ -260,12 +268,16 @@ object SheetsSyncService {
                     }
                     Result.success(roster)
                 } else {
-                    Result.failure(Exception(responseJson.optString("message", "Unknown error from script")))
+                    val scriptMessage = responseJson.optString("message", "Unknown error from script")
+                    ErrorLog.log("SheetsSync", "roster failed tab=Tabulation_Sheet: $scriptMessage")
+                    Result.failure(Exception(scriptMessage))
                 }
             } else {
+                ErrorLog.log("SheetsSync", "roster failed tab=Tabulation_Sheet: HTTP $responseCode")
                 Result.failure(Exception("HTTP error code: $responseCode"))
             }
         } catch (e: Exception) {
+            ErrorLog.log("SheetsSync", "roster exception tab=Tabulation_Sheet: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(e)
         }
     }
@@ -308,9 +320,12 @@ object SheetsSyncService {
                         val tabs = List(tabsArray.length()) { index -> tabsArray.optString(index) }
                         Result.success(SheetInfo(title = title, tabs = tabs))
                     } else {
-                        Result.failure(Exception(responseJson.optString("message", "Unknown error from script")))
+                        val scriptMessage = responseJson.optString("message", "Unknown error from script")
+                        ErrorLog.log("SheetsSync", "checkSheet failed: $scriptMessage")
+                        Result.failure(Exception(scriptMessage))
                     }
                 } else {
+                    ErrorLog.log("SheetsSync", "checkSheet failed: HTTP $responseCode")
                     Result.failure(Exception("HTTP error code: $responseCode"))
                 }
             } finally {
@@ -319,6 +334,7 @@ object SheetsSyncService {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            ErrorLog.log("SheetsSync", "checkSheet exception: ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(e)
         }
     }

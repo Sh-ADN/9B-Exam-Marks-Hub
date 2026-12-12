@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 import android.content.Context
+import com.abutorab.marks9b.data.local.ErrorLog
 import com.abutorab.marks9b.data.local.PreferencesHelper
 import com.abutorab.marks9b.data.remote.SheetsSyncService
+import com.abutorab.marks9b.ui.screens.MAX_REASONABLE_ROLL
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -221,6 +223,7 @@ class MarksViewModel(
                 _syncState.value = SyncState()
                 throw e
             } catch (e: Exception) {
+                ErrorLog.log("Export", "exportSubject failed for ${subject.name}: ${e.message ?: e::class.java.simpleName}", e)
                 Result.failure(e)
             }
 
@@ -394,6 +397,7 @@ class MarksViewModel(
                 _syncState.value = SyncState()
                 throw e
             } catch (e: Exception) {
+                ErrorLog.log("Import", "importSubject failed for ${subject.name}: ${e.message ?: e::class.java.simpleName}", e)
                 _syncState.value = SyncState(
                     running = false,
                     subjectId = subject.id,
@@ -444,7 +448,7 @@ class MarksViewModel(
                 val group = parts[3].trim().uppercase()
                 val optional = parts[4].trim().uppercase()
 
-                if (roll == null || roll <= 0 || name.isBlank() ||
+                if (roll == null || roll <= 0 || roll > MAX_REASONABLE_ROLL || name.isBlank() ||
                     religion !in validReligions ||
                     group !in validGroups ||
                     optional !in validOptionals
@@ -477,6 +481,7 @@ class MarksViewModel(
                 skippedInvalid = skippedInvalid
             )
         } catch (e: Exception) {
+            ErrorLog.log("CsvImport", "CSV import failed: ${e.message ?: e::class.java.simpleName}", e)
             CsvImportResult(errorMessage = "CSV import failed: ${e.message ?: "Unknown error"}")
         }
     }
@@ -686,6 +691,7 @@ class MarksViewModel(
                 }
                 Result.success(payload.counts)
             } catch (e: Exception) {
+                ErrorLog.log("Backup", "exportBackupToUri failed: ${e.message ?: e::class.java.simpleName}", e)
                 Result.failure(Exception("Failed to save backup: ${e.message ?: "Unknown error"}", e))
             }
         }
@@ -702,6 +708,7 @@ class MarksViewModel(
                 val summaryResult = backupManager().validateAndSummarize(json)
                 summaryResult.map { summary -> json to summary }
             } catch (e: Exception) {
+                ErrorLog.log("Backup", "readAndValidateBackupUri failed: ${e.message ?: e::class.java.simpleName}", e)
                 Result.failure(Exception("Failed to read backup file: ${e.message ?: "Unknown error"}", e))
             }
         }
@@ -761,6 +768,7 @@ class MarksViewModel(
             }
             Result.success(Unit)
         } catch (e: Exception) {
+            ErrorLog.log("Backup", "copyAutoBackupToUri failed (${file.name}): ${e.message ?: e::class.java.simpleName}", e)
             Result.failure(Exception("Failed to save copy: ${e.message ?: "Unknown error"}", e))
         }
     }

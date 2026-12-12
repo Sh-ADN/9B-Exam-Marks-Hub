@@ -11,7 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
@@ -28,7 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import com.abutorab.marks9b.data.local.entity.StudentEntity
 import com.abutorab.marks9b.data.local.entity.SubjectEntity
 import com.abutorab.marks9b.data.local.entity.MarkEntity
@@ -42,17 +45,22 @@ private val FailRed = Color(0xFFE53935)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
-    val term by viewModel.getTermById(termId).collectAsStateWithLifecycle(initialValue = null)
+    val termFlow = remember(termId) { viewModel.getTermById(termId) }
+    val term by termFlow.collectAsStateWithLifecycle(initialValue = null)
     val currentTerm = term ?: return
     val yearId = currentTerm.yearId
 
-    val year by viewModel.getYearById(yearId).collectAsStateWithLifecycle(initialValue = null)
+    val yearFlow = remember(yearId) { viewModel.getYearById(yearId) }
+    val year by yearFlow.collectAsStateWithLifecycle(initialValue = null)
     val currentYear = year ?: return
 
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val subject = subjects.find { it.id == subjectId } ?: return
-    val allStudents by viewModel.getStudentsForYear(yearId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val marks by viewModel.getMarksForSubject(subjectId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val allStudentsFlow = remember(yearId) { viewModel.getStudentsForYear(yearId) }
+    val allStudents by allStudentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val marksFlow = remember(subjectId) { viewModel.getMarksForSubject(subjectId) }
+    val marks by marksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val filteredStudents = remember(allStudents, subject) {
         allStudents.filter { student ->
@@ -68,6 +76,7 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val skippedImport by viewModel.skippedImportMessages.collectAsStateWithLifecycle()
     val isRunningForThisSubject = syncState.running && syncState.subjectId == subjectId
@@ -238,7 +247,13 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(subject.name) },
+                title = {
+                    Text(
+                        text = subject.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -247,41 +262,8 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                     IconButton(onClick = { showVerificationSheet = true }) {
                         Icon(Icons.Default.Visibility, contentDescription = "Verify Against Paper Sheet")
                     }
-                    IconButton(
-                        onClick = { showClearConfirmDialog = true },
-                        enabled = filteredStudents.isNotEmpty()
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Clear All Marks")
-                    }
                     com.abutorab.marks9b.ui.components.ThemeToggleButton()
                     val sheetId = currentYear.sheetId
-                    if (isImportingThisSubject) {
-                        CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        IconButton(
-                            onClick = {
-                                val filteredIds = filteredStudents.map { it.id }.toSet()
-                                val unsyncedCount = marks.count { !it.isSynced && it.studentId in filteredIds }
-                                if (unsyncedCount == 0) {
-                                    sheetId?.let {
-                                        viewModel.importSubject(
-                                            sheetId = it,
-                                            examPeriod = currentTerm.examPeriod,
-                                            subject = subject,
-                                            filteredStudents = filteredStudents,
-                                            keepUnexported = false
-                                        )
-                                    }
-                                } else {
-                                    unsyncedImportCount = unsyncedCount
-                                    showImportConfirmDialog = true
-                                }
-                            },
-                            enabled = sheetId != null
-                        ) {
-                            Icon(Icons.Default.CloudDownload, contentDescription = "Import from Sheet")
-                        }
-                    }
                     if (isExportingThisSubject) {
                         val progress = syncState.progress
                         if (progress != null) {
@@ -307,6 +289,7 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                     } else {
                         Button(
                             onClick = {
+                                focusManager.clearFocus()
                                 if (sheetId != null) {
                                     viewModel.exportSubject(
                                         sheetId = sheetId,
@@ -321,6 +304,80 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
                             Text("Export to Sheet")
+                        }
+                    }
+                    if (isImportingThisSubject) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(horizontal = 4.dp).size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    var showOverflowMenu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Import from Sheet") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.CloudDownload, contentDescription = null)
+                                },
+                                enabled = sheetId != null && !isImportingThisSubject,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    focusManager.clearFocus()
+                                    val filteredIds = filteredStudents.map { it.id }.toSet()
+                                    val unsyncedCount = marks.count { !it.isSynced && it.studentId in filteredIds }
+                                    if (unsyncedCount == 0) {
+                                        sheetId?.let {
+                                            viewModel.importSubject(
+                                                sheetId = it,
+                                                examPeriod = currentTerm.examPeriod,
+                                                subject = subject,
+                                                filteredStudents = filteredStudents,
+                                                keepUnexported = false
+                                            )
+                                        }
+                                    } else {
+                                        unsyncedImportCount = unsyncedCount
+                                        showImportConfirmDialog = true
+                                    }
+                                }
+                            )
+                            val clearEnabled = filteredStudents.isNotEmpty()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Clear all marks",
+                                        color = if (clearEnabled) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.38f)
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = if (clearEnabled) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.38f)
+                                        }
+                                    )
+                                },
+                                enabled = clearEnabled,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    focusManager.clearFocus()
+                                    showClearConfirmDialog = true
+                                }
+                            )
                         }
                     }
                 }
@@ -413,9 +470,13 @@ fun MarkEntryRow(
 ) {
     var flashTrigger by remember { mutableStateOf(0) }
     var isInitialLoad by remember { mutableStateOf(true) }
-    
+
+    var mcqFocused by remember { mutableStateOf(false) }
+    var writtenFocused by remember { mutableStateOf(false) }
+    var practicalFocused by remember { mutableStateOf(false) }
+
     LaunchedEffect(existingMark) {
-        if (!isInitialLoad) {
+        if (!isInitialLoad && !mcqFocused && !writtenFocused && !practicalFocused) {
             flashTrigger++
         }
         isInitialLoad = false
@@ -444,16 +505,32 @@ fun MarkEntryRow(
     val animatedOnSurfaceVariant by androidx.compose.animation.animateColorAsState(targetValue = MaterialTheme.colorScheme.onSurfaceVariant, animationSpec = androidx.compose.animation.core.tween(300))
     val animatedPrimary by androidx.compose.animation.animateColorAsState(targetValue = MaterialTheme.colorScheme.primary, animationSpec = androidx.compose.animation.core.tween(300))
 
-    var mcqText by remember(existingMark?.mcqMarks) { mutableStateOf(existingMark?.mcqMarks?.toString() ?: "") }
-    var writtenText by remember(existingMark?.writtenMarks) { mutableStateOf(existingMark?.writtenMarks?.toString() ?: "") }
-    var practicalText by remember(existingMark?.practicalMarks) { mutableStateOf(existingMark?.practicalMarks?.toString() ?: "") }
+    var mcqText by remember { mutableStateOf(existingMark?.mcqMarks?.toString() ?: "") }
+    var writtenText by remember { mutableStateOf(existingMark?.writtenMarks?.toString() ?: "") }
+    var practicalText by remember { mutableStateOf(existingMark?.practicalMarks?.toString() ?: "") }
+
+    LaunchedEffect(existingMark?.mcqMarks, mcqFocused) {
+        if (!mcqFocused) {
+            mcqText = existingMark?.mcqMarks?.toString() ?: ""
+        }
+    }
+    LaunchedEffect(existingMark?.writtenMarks, writtenFocused) {
+        if (!writtenFocused) {
+            writtenText = existingMark?.writtenMarks?.toString() ?: ""
+        }
+    }
+    LaunchedEffect(existingMark?.practicalMarks, practicalFocused) {
+        if (!practicalFocused) {
+            practicalText = existingMark?.practicalMarks?.toString() ?: ""
+        }
+    }
 
     val componentCount = remember(subject) { listOfNotNull(subject.mcqMax, subject.writtenMax, subject.practicalMax).size }
 
     fun belowPass(text: String, max: Int?): Boolean {
         if (componentCount <= 1 || max == null) return false
         val parsed = text.toIntOrNull() ?: return false
-        val threshold = kotlin.math.round(max / 3.0).toInt()
+        val threshold = TabulationEngine.componentPassMark(max)
         return parsed < threshold
     }
 
@@ -476,9 +553,6 @@ fun MarkEntryRow(
     val total = (mcqText.toIntOrNull() ?: 0) + (writtenText.toIntOrNull() ?: 0) + (practicalText.toIntOrNull() ?: 0)
 
     val rowBringIntoViewRequester = remember { BringIntoViewRequester() }
-    var mcqFocused by remember { mutableStateOf(false) }
-    var writtenFocused by remember { mutableStateOf(false) }
-    var practicalFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(mcqFocused, writtenFocused, practicalFocused) {
         if (mcqFocused || writtenFocused || practicalFocused) {
@@ -542,7 +616,7 @@ fun MarkEntryRow(
                             }
                         },
                         enabled = enabled,
-                        modifier = Modifier.weight(1f).onFocusEvent { mcqFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).onFocusChanged { mcqFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = mcqBelowPass,
                         colors = if (mcqBelowPass) errorFieldColors else baseFieldColors,
@@ -561,7 +635,7 @@ fun MarkEntryRow(
                             }
                         },
                         enabled = enabled,
-                        modifier = Modifier.weight(1f).onFocusEvent { writtenFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).onFocusChanged { writtenFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = writtenBelowPass,
                         colors = if (writtenBelowPass) errorFieldColors else baseFieldColors,
@@ -580,7 +654,7 @@ fun MarkEntryRow(
                             }
                         },
                         enabled = enabled,
-                        modifier = Modifier.weight(1f).onFocusEvent { practicalFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).onFocusChanged { practicalFocused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                         isError = practicalBelowPass,
                         colors = if (practicalBelowPass) errorFieldColors else baseFieldColors,

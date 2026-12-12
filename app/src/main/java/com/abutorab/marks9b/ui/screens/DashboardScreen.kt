@@ -25,11 +25,15 @@ import com.abutorab.marks9b.ui.MarksViewModel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(termId: Int, viewModel: MarksViewModel, onBack: () -> Unit, onNavigateToMeritList: (Int) -> Unit) {
-    val term by viewModel.getTermById(termId).collectAsStateWithLifecycle(initialValue = null)
+    val termFlow = remember(termId) { viewModel.getTermById(termId) }
+    val term by termFlow.collectAsStateWithLifecycle(initialValue = null)
     val currentTerm = term ?: return
-    val students by viewModel.getStudentsForYear(currentTerm.yearId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val subjects by viewModel.getSubjectsForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val marks by viewModel.getMarksForTerm(termId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val studentsFlow = remember(currentTerm.yearId) { viewModel.getStudentsForYear(currentTerm.yearId) }
+    val students by studentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subjectsFlow = remember(termId) { viewModel.getSubjectsForTerm(termId) }
+    val subjects by subjectsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val marksFlow = remember(termId) { viewModel.getMarksForTerm(termId) }
+    val marks by marksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val results = remember(students, subjects, marks) { TabulationEngine.compute(students, subjects, marks) }
     val stats = remember(results) { DashboardEngine.compute(results) }
@@ -117,7 +121,7 @@ fun DashboardScreen(termId: Int, viewModel: MarksViewModel, onBack: () -> Unit, 
                 item { SectionLabel("Subject-wise Deep Analysis") }
                 if (stats.hardestSubjects.isNotEmpty()) {
                     item {
-                        val names = stats.hardestSubjects.joinToString(", ") { bengaliSubjectLabel(it.subjectName) }
+                        val names = stats.hardestSubjects.joinToString(", ") { TabulationDisplay.bengaliSubjectLabel(it.subjectName) }
                         val avgPercent = stats.hardestSubjects.first().let { (it.average / it.fullMarks) * 100.0 }
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -252,7 +256,7 @@ private fun SubjectStatsTable(subjects: List<SubjectStats>) {
             HorizontalDivider()
             subjects.forEachIndexed { index, s ->
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(bengaliSubjectLabel(s.subjectName), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text(TabulationDisplay.bengaliSubjectLabel(s.subjectName), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     TableValueCell("%.1f".format(s.average), Modifier.width(56.dp))
                     TableValueCell(s.highest.toString(), Modifier.width(44.dp))
                     TableValueCell(s.lowest.toString(), Modifier.width(44.dp))
@@ -306,30 +310,4 @@ private fun TableHeaderCell(text: String, modifier: Modifier = Modifier, align: 
 @Composable
 private fun TableValueCell(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface, bold: Boolean = false) {
     Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, color = color, textAlign = TextAlign.Center, modifier = modifier)
-}
-
-private fun bengaliSubjectLabel(name: String): String = when (name) {
-    "Bangla 1st Paper" -> "বাংলা ১ম"
-    "Bangla 2nd Paper" -> "বাংলা ২য়"
-    "English 1st Paper" -> "ইংরেজি ১ম"
-    "English 2nd Paper" -> "ইংরেজি ২য়"
-    "Mathematics" -> "গণিত"
-    "Islam Religion and Moral Education" -> "ইসলাম"
-    "Hindu Religion and Moral Education" -> "হিন্দু"
-    "Buddhist Religion and Moral Education" -> "বৌদ্ধ"
-    "Bangladesh & Global Studies" -> "বাংলাদেশ ও বিশ্বপরিচয়"
-    "General Science" -> "সাধারণ বিজ্ঞান"
-    "Physics" -> "পদার্থ বিজ্ঞান"
-    "Chemistry" -> "রসায়ন বিজ্ঞান"
-    "Biology" -> "জীব বিজ্ঞান"
-    "Accounting" -> "হিসাব বিজ্ঞান"
-    "Finance" -> "ফাইন্যান্স ও ব্যাংকিং"
-    "B. Entrepreneurship" -> "ব্যবসায় উদ্যোগ"
-    "History" -> "ইতিহাস"
-    "Geography" -> "ভূগোল"
-    "Civics" -> "পৌরনীতি"
-    "Higher Mathematics" -> "উচ্চতর গণিত"
-    "Agriculture Studies" -> "কৃষি শিক্ষা"
-    "Information & Communication Technology" -> "তথ্য ও যোগাযোগ প্রযুক্তি"
-    else -> name
 }

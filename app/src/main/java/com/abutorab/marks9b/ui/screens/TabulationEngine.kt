@@ -54,32 +54,32 @@ data class CombinedStudentResult(
     val position: Int?
 )
 
+data class RankKey(
+    val failedCount: Int,
+    val gpa: Double,
+    val grandTotal: Double,
+    val roll: Int
+)
+
 object TabulationEngine {
 
-    fun letterGrade(total: Int, fullMarks: Int, sheetRole: SheetRole, hasMarksForSubject: Boolean = false): String {
-        if (total == 0 && !hasMarksForSubject) return ""
-        if (sheetRole == SheetRole.ICT || fullMarks == 50) {
-            return when {
-                total >= 40 -> "A+"
-                total >= 35 -> "A"
-                total >= 30 -> "A-"
-                total >= 25 -> "B"
-                total >= 20 -> "C"
-                total >= 16 -> "D"
-                else -> "F"
-            }
-        } else {
-            return when {
-                total >= 80 -> "A+"
-                total >= 70 -> "A"
-                total >= 60 -> "A-"
-                total >= 50 -> "B"
-                total >= 40 -> "C"
-                total >= 33 -> "D"
-                else -> "F"
-            }
+    fun componentPassMark(max: Int): Int = round(max / 3.0).toInt()
+
+    fun ranksAhead(other: RankKey, subject: RankKey): Boolean {
+        if (other.failedCount != subject.failedCount) {
+            return other.failedCount < subject.failedCount
         }
+        if (subject.failedCount == 0 && other.gpa != subject.gpa) {
+            return other.gpa > subject.gpa
+        }
+        if (other.grandTotal != subject.grandTotal) {
+            return other.grandTotal > subject.grandTotal
+        }
+        return other.roll < subject.roll
     }
+
+    fun letterGrade(total: Int, fullMarks: Int, sheetRole: SheetRole, hasMarksForSubject: Boolean = false): String =
+        letterGradeDouble(total.toDouble(), fullMarks, sheetRole, hasMarksForSubject)
 
     fun gradePointFromLetter(lg: String): Double {
         return when (lg) {
@@ -95,18 +95,8 @@ object TabulationEngine {
         }
     }
 
-    fun combinedGP(combined: Int, outOf: Int): Double {
-        return when {
-            combined >= 160 -> 5.0
-            combined >= 140 -> 4.0
-            combined >= 120 -> 3.5
-            combined >= 100 -> 3.0
-            combined >= 80 -> 2.0
-            combined >= 66 -> 1.0
-            combined == 0 -> 0.0
-            else -> 0.0
-        }
-    }
+    fun combinedGP(combined: Int, outOf: Int): Double =
+        combinedGPDouble(combined.toDouble(), outOf)
 
     fun optionalBonus(gp: Double): Double {
         return max(0.0, gp - 2.0)
@@ -275,25 +265,12 @@ object TabulationEngine {
             if (result.grandTotal == 0) {
                 result.copy(position = null)
             } else {
-                val rank = studentResults.count {
-                    if (it.failedCount < result.failedCount) {
-                        true
-                    } else if (it.failedCount == result.failedCount) {
-                        if (result.failedCount == 0) {
-                            val itGpa = it.gpa ?: 0.0
-                            val resultGpa = result.gpa ?: 0.0
-                            if (itGpa > resultGpa) true
-                            else if (itGpa == resultGpa && it.grandTotal > result.grandTotal) true
-                            else if (itGpa == resultGpa && it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        } else {
-                            if (it.grandTotal > result.grandTotal) true
-                            else if (it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        }
-                    } else {
-                        false
-                    }
+                val subjectKey = RankKey(result.failedCount, result.gpa ?: 0.0, result.grandTotal.toDouble(), result.student.roll)
+                val rank = studentResults.count { other ->
+                    ranksAhead(
+                        RankKey(other.failedCount, other.gpa ?: 0.0, other.grandTotal.toDouble(), other.student.roll),
+                        subjectKey
+                    )
                 } + 1
                 result.copy(position = rank)
             }
@@ -330,18 +307,10 @@ object TabulationEngine {
     fun passesComponentMinimums(
         mcqMarks: Int?, writtenMarks: Int?, practicalMarks: Int?,
         mcqMax: Int?, writtenMax: Int?, practicalMax: Int?
-    ): Boolean {
-        val componentCount = listOfNotNull(mcqMax, writtenMax, practicalMax).size
-        if (componentCount <= 1) return true
-
-        fun clears(mark: Int?, max: Int?): Boolean {
-            if (max == null) return true
-            val threshold = round(max / 3.0).toInt()
-            return (mark ?: 0) >= threshold
-        }
-
-        return clears(mcqMarks, mcqMax) && clears(writtenMarks, writtenMax) && clears(practicalMarks, practicalMax)
-    }
+    ): Boolean = passesComponentMinimumsDouble(
+        mcqMarks?.toDouble(), writtenMarks?.toDouble(), practicalMarks?.toDouble(),
+        mcqMax, writtenMax, practicalMax
+    )
 
     fun passesComponentMinimumsDouble(
         mcqMarks: Double?, writtenMarks: Double?, practicalMarks: Double?,
@@ -352,7 +321,7 @@ object TabulationEngine {
 
         fun clears(mark: Double?, max: Int?): Boolean {
             if (max == null) return true
-            val threshold = round(max / 3.0).toInt()
+            val threshold = componentPassMark(max)
             return (mark ?: 0.0) >= threshold
         }
 
@@ -362,20 +331,10 @@ object TabulationEngine {
     fun passesCombinedMinimums(
         totalMcq: Int, totalWritten: Int, totalPractical: Int,
         mcqMax1: Int, mcqMax2: Int, writtenMax1: Int, writtenMax2: Int, practicalMax1: Int, practicalMax2: Int
-    ): Boolean {
-        val hasMultipleComponents = listOf(mcqMax1 + mcqMax2, writtenMax1 + writtenMax2, practicalMax1 + practicalMax2).count { it > 0 } > 1
-        if (!hasMultipleComponents) return true
-
-        fun threshold(max1: Int, max2: Int): Int {
-            val t1 = if (max1 > 0) round(max1 / 3.0).toInt() else 0
-            val t2 = if (max2 > 0) round(max2 / 3.0).toInt() else 0
-            return t1 + t2
-        }
-
-        return totalMcq >= threshold(mcqMax1, mcqMax2) &&
-               totalWritten >= threshold(writtenMax1, writtenMax2) &&
-               totalPractical >= threshold(practicalMax1, practicalMax2)
-    }
+    ): Boolean = passesCombinedMinimumsDouble(
+        totalMcq.toDouble(), totalWritten.toDouble(), totalPractical.toDouble(),
+        mcqMax1, mcqMax2, writtenMax1, writtenMax2, practicalMax1, practicalMax2
+    )
 
     fun passesCombinedMinimumsDouble(
         totalMcq: Double, totalWritten: Double, totalPractical: Double,
@@ -385,8 +344,8 @@ object TabulationEngine {
         if (!hasMultipleComponents) return true
 
         fun threshold(max1: Int, max2: Int): Int {
-            val t1 = if (max1 > 0) round(max1 / 3.0).toInt() else 0
-            val t2 = if (max2 > 0) round(max2 / 3.0).toInt() else 0
+            val t1 = if (max1 > 0) componentPassMark(max1) else 0
+            val t2 = if (max2 > 0) componentPassMark(max2) else 0
             return t1 + t2
         }
 
@@ -609,25 +568,12 @@ object TabulationEngine {
             if (result.grandTotal == 0.0) {
                 result.copy(position = null)
             } else {
-                val rank = studentResults.count {
-                    if (it.failedCount < result.failedCount) {
-                        true
-                    } else if (it.failedCount == result.failedCount) {
-                        if (result.failedCount == 0) {
-                            val itGpa = it.gpa ?: 0.0
-                            val resultGpa = result.gpa ?: 0.0
-                            if (itGpa > resultGpa) true
-                            else if (itGpa == resultGpa && it.grandTotal > result.grandTotal) true
-                            else if (itGpa == resultGpa && it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        } else {
-                            if (it.grandTotal > result.grandTotal) true
-                            else if (it.grandTotal == result.grandTotal) it.student.roll < result.student.roll
-                            else false
-                        }
-                    } else {
-                        false
-                    }
+                val subjectKey = RankKey(result.failedCount, result.gpa ?: 0.0, result.grandTotal, result.student.roll)
+                val rank = studentResults.count { other ->
+                    ranksAhead(
+                        RankKey(other.failedCount, other.gpa ?: 0.0, other.grandTotal, other.student.roll),
+                        subjectKey
+                    )
                 } + 1
                 result.copy(position = rank)
             }
