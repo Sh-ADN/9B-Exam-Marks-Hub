@@ -24,15 +24,17 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Visibility
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
 import com.abutorab.marks9b.data.local.entity.StudentEntity
 import com.abutorab.marks9b.data.local.entity.SubjectEntity
 import com.abutorab.marks9b.data.local.entity.MarkEntity
 import com.abutorab.marks9b.data.local.entity.ApplicabilityType
 import com.abutorab.marks9b.ui.MarksViewModel
 
-import com.abutorab.marks9b.data.remote.SheetsSyncService
 import kotlinx.coroutines.launch
 
 private val FailRed = Color(0xFFE53935)
@@ -66,101 +68,53 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var isExporting by remember { mutableStateOf(false) }
-    var exportProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var isImporting by remember { mutableStateOf(false) }
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val skippedImport by viewModel.skippedImportMessages.collectAsStateWithLifecycle()
+    val isRunningForThisSubject = syncState.running && syncState.subjectId == subjectId
+    val isExportingThisSubject = isRunningForThisSubject && syncState.progress != null
+    val isImportingThisSubject = isRunningForThisSubject && syncState.progress == null
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var unsyncedImportCount by remember { mutableStateOf(0) }
     var showVerificationSheet by remember { mutableStateOf(false) }
     var previousMarksSnapshot by remember { mutableStateOf<List<MarkEntity>?>(null) }
 
-    fun performImport(showFeedback: Boolean, skipUnsynced: Boolean = false) {
-        val sheetId = currentYear.sheetId ?: return
-        isImporting = true
-        coroutineScope.launch {
-            val backupResult = viewModel.autoBackup("before-import")
-            if (backupResult.isFailure) {
-                isImporting = false
-                snackbarHostState.showSnackbar(
-                    "Automatic backup failed, so nothing was changed: ${backupResult.exceptionOrNull()?.message ?: "Unknown error"}"
-                )
-                return@launch
-            }
-            val componentCount = listOf(subject.mcqMax, subject.writtenMax, subject.practicalMax).count { it != null }
-            val startColumn = if (currentTerm.examPeriod == com.abutorab.marks9b.data.local.entity.ExamPeriod.MID_TERM.name) {
-                3
+    LaunchedEffect(syncState.message, syncState.subjectId, subjectId) {
+        val msg = syncState.message
+        if (msg != null && (syncState.subjectId == null || syncState.subjectId == subjectId)) {
+            viewModel.clearSyncMessage()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val skippedForThisSubject = skippedImport?.takeIf { it.first == subjectId }?.second.orEmpty()
+    if (skippedForThisSubject.isNotEmpty()) {
+        val displayText = remember(skippedForThisSubject) {
+            if (skippedForThisSubject.size <= 12) {
+                skippedForThisSubject.joinToString("\n")
             } else {
-                3 + componentCount
-            }
-            val result = SheetsSyncService.importSubjectMarks(sheetId, subject.sheetTabName, startColumn, componentCount)
-            isImporting = false
-            if (result.isSuccess) {
-                var updatedCount = 0
-                var unchangedCount = 0
-                var skippedCount = 0
-                val currentMarksByStudent = marks.associateBy { it.studentId }
-                val marksToSave = mutableListOf<MarkEntity>()
-                result.getOrNull()?.forEach { entry ->
-                    val student = filteredStudents.find { it.roll == entry.roll }
-                    if (student != null) {
-                        val existingMark = currentMarksByStudent[student.id]
-                        if (skipUnsynced && existingMark != null && !existingMark.isSynced) {
-                            skippedCount++
-                            return@forEach
-                        }
-                        var newMcq = existingMark?.mcqMarks
-                        var newWritten = existingMark?.writtenMarks
-                        var newPractical = existingMark?.practicalMarks
-                        var idx = 0
-                        if (subject.mcqMax != null) {
-                            entry.values.getOrNull(idx)?.let { newMcq = it }
-                            idx++
-                        }
-                        if (subject.writtenMax != null) {
-                            entry.values.getOrNull(idx)?.let { newWritten = it }
-                            idx++
-                        }
-                        if (subject.practicalMax != null) {
-                            entry.values.getOrNull(idx)?.let { newPractical = it }
-                            idx++
-                        }
-                        val hasValueChanged = newMcq != existingMark?.mcqMarks ||
-                            newWritten != existingMark?.writtenMarks ||
-                            newPractical != existingMark?.practicalMarks
-                        if (hasValueChanged) {
-                            marksToSave.add(
-                                MarkEntity(
-                                    id = existingMark?.id ?: 0,
-                                    studentId = student.id,
-                                    subjectId = subjectId,
-                                    mcqMarks = newMcq,
-                                    writtenMarks = newWritten,
-                                    practicalMarks = newPractical,
-                                    isSynced = true
-                                )
-                            )
-                            updatedCount++
-                        } else {
-                            unchangedCount++
-                        }
-                    }
-                }
-                if (marksToSave.isNotEmpty()) {
-                    viewModel.saveMarks(marksToSave)
-                }
-                if (showFeedback) {
-                    val message = if (skipUnsynced) {
-                        "Import done: $updatedCount updated, $unchangedCount unchanged, $skippedCount skipped (not exported yet)"
-                    } else {
-                        "Import done: $updatedCount updated, $unchangedCount unchanged"
-                    }
-                    snackbarHostState.showSnackbar(message)
-                }
-            } else if (showFeedback) {
-                snackbarHostState.showSnackbar(result.exceptionOrNull()?.message ?: "Import failed")
+                val remaining = skippedForThisSubject.size - 12
+                skippedForThisSubject.take(12).joinToString("\n") + "\n…and $remaining more"
             }
         }
+        AlertDialog(
+            onDismissRequest = { viewModel.clearSkippedImportMessages() },
+            title = { Text("Some sheet values were skipped") },
+            text = {
+                Text(
+                    text = displayText,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.clearSkippedImportMessages() },
+                    modifier = Modifier.testTag("skipped_import_ok_button")
+                ) {
+                    Text("OK")
+                }
+            }
+        )
     }
 
     if (showImportConfirmDialog) {
@@ -178,7 +132,15 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                     Button(
                         onClick = {
                             showImportConfirmDialog = false
-                            performImport(showFeedback = true, skipUnsynced = true)
+                            currentYear.sheetId?.let { sheetId ->
+                                viewModel.importSubject(
+                                    sheetId = sheetId,
+                                    examPeriod = currentTerm.examPeriod,
+                                    subject = subject,
+                                    filteredStudents = filteredStudents,
+                                    keepUnexported = true
+                                )
+                            }
                         }
                     ) {
                         Text("Import, keep my marks")
@@ -186,7 +148,15 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                     TextButton(
                         onClick = {
                             showImportConfirmDialog = false
-                            performImport(showFeedback = true, skipUnsynced = false)
+                            currentYear.sheetId?.let { sheetId ->
+                                viewModel.importSubject(
+                                    sheetId = sheetId,
+                                    examPeriod = currentTerm.examPeriod,
+                                    subject = subject,
+                                    filteredStudents = filteredStudents,
+                                    keepUnexported = false
+                                )
+                            }
                         }
                     ) {
                         Text("Replace with sheet values", color = MaterialTheme.colorScheme.error)
@@ -285,7 +255,7 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                     }
                     com.abutorab.marks9b.ui.components.ThemeToggleButton()
                     val sheetId = currentYear.sheetId
-                    if (isImporting) {
+                    if (isImportingThisSubject) {
                         CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp), strokeWidth = 2.dp)
                     } else {
                         IconButton(
@@ -293,7 +263,15 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                                 val filteredIds = filteredStudents.map { it.id }.toSet()
                                 val unsyncedCount = marks.count { !it.isSynced && it.studentId in filteredIds }
                                 if (unsyncedCount == 0) {
-                                    performImport(showFeedback = true, skipUnsynced = false)
+                                    sheetId?.let {
+                                        viewModel.importSubject(
+                                            sheetId = it,
+                                            examPeriod = currentTerm.examPeriod,
+                                            subject = subject,
+                                            filteredStudents = filteredStudents,
+                                            keepUnexported = false
+                                        )
+                                    }
                                 } else {
                                     unsyncedImportCount = unsyncedCount
                                     showImportConfirmDialog = true
@@ -304,8 +282,8 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                             Icon(Icons.Default.CloudDownload, contentDescription = "Import from Sheet")
                         }
                     }
-                    if (isExporting) {
-                        val progress = exportProgress
+                    if (isExportingThisSubject) {
+                        val progress = syncState.progress
                         if (progress != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically, 
@@ -330,60 +308,13 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                         Button(
                             onClick = {
                                 if (sheetId != null) {
-                                    coroutineScope.launch {
-                                        val unsyncedMarks = marks.filter { !it.isSynced }
-                                        if (unsyncedMarks.isEmpty()) {
-                                            snackbarHostState.showSnackbar("No new changes to export.")
-                                            return@launch
-                                        }
-
-                                        isExporting = true
-
-                                        val sentMarks = mutableListOf<MarkEntity>()
-                                        val entries = filteredStudents.mapNotNull { student ->
-                                            val mark = unsyncedMarks.find { it.studentId == student.id }
-                                            if (mark == null) null
-                                            else {
-                                                sentMarks.add(mark)
-                                                val values = mutableListOf<Any>()
-                                                if (subject.mcqMax != null) values.add(mark.mcqMarks ?: "")
-                                                if (subject.writtenMax != null) values.add(mark.writtenMarks ?: "")
-                                                if (subject.practicalMax != null) values.add(mark.practicalMarks ?: "")
-                                                SheetsSyncService.ExportEntry(student.roll, student.name, values)
-                                            }
-                                        }
-                                        
-                                        var componentCount = 0
-                                        if (subject.mcqMax != null) componentCount++
-                                        if (subject.writtenMax != null) componentCount++
-                                        if (subject.practicalMax != null) componentCount++
-                                        
-                                        val startColumn = if (currentTerm.examPeriod == com.abutorab.marks9b.data.local.entity.ExamPeriod.MID_TERM.name) {
-                                            3
-                                        } else {
-                                            3 + componentCount
-                                        }
-                                        
-                                        exportProgress = Pair(0, entries.size)
-                                        val result = SheetsSyncService.exportSubjectMarks(sheetId, subject.sheetTabName, startColumn, entries) { current, total ->
-                                            exportProgress = Pair(current, total)
-                                        }
-                                        isExporting = false
-                                        exportProgress = null
-                                        if (result.isSuccess) {
-                                            sentMarks.forEach { mark ->
-                                                viewModel.markSyncedIfUnchanged(
-                                                    id = mark.id,
-                                                    mcq = mark.mcqMarks,
-                                                    written = mark.writtenMarks,
-                                                    practical = mark.practicalMarks
-                                                )
-                                            }
-                                            snackbarHostState.showSnackbar("Exported ${result.getOrNull()} students successfully")
-                                        } else {
-                                            snackbarHostState.showSnackbar(result.exceptionOrNull()?.message ?: "Export failed")
-                                        }
-                                    }
+                                    viewModel.exportSubject(
+                                        sheetId = sheetId,
+                                        examPeriod = currentTerm.examPeriod,
+                                        subject = subject,
+                                        filteredStudents = filteredStudents,
+                                        marks = marks
+                                    )
                                 }
                             },
                             enabled = sheetId != null,
@@ -449,7 +380,7 @@ fun MarksEntryScreen(termId: Int, subjectId: Int, viewModel: MarksViewModel) {
                             student = student,
                             subject = subject,
                             existingMark = mark,
-                            enabled = !isExporting,
+                            enabled = !isRunningForThisSubject,
                             onSaveMark = { mcq, written, practical ->
                                 viewModel.saveMark(
                                     MarkEntity(

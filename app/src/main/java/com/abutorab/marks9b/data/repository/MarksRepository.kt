@@ -46,6 +46,8 @@ class MarksRepository(
     suspend fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?): Int =
         markDao.markSyncedIfUnchanged(id, mcq, written, practical)
 
+    suspend fun markYearAsUnsynced(yearId: Int) = markDao.markYearAsUnsynced(yearId)
+
     suspend fun getMarksForStudentOnce(studentId: Int): List<MarkEntity> = markDao.getMarksForStudentOnce(studentId)
     suspend fun getMarksForSubjectOnce(subjectId: Int): List<MarkEntity> = markDao.getMarksForSubjectOnce(subjectId)
     suspend fun getMarksForTermOnce(termId: Int): List<MarkEntity> = markDao.getMarksForTermOnce(termId)

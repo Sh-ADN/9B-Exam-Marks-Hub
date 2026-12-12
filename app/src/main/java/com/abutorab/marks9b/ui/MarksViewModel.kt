@@ -11,6 +11,10 @@ import kotlinx.coroutines.launch
 
 import android.content.Context
 import com.abutorab.marks9b.data.local.PreferencesHelper
+import com.abutorab.marks9b.data.remote.SheetsSyncService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -26,6 +30,13 @@ data class CsvImportResult(
     val skippedDuplicate: Int = 0,
     val skippedInvalid: Int = 0,
     val errorMessage: String? = null
+)
+
+data class SyncState(
+    val running: Boolean = false,
+    val subjectId: Int? = null,
+    val progress: Pair<Int, Int>? = null,
+    val message: String? = null
 )
 
 class MarksViewModel(
@@ -109,6 +120,288 @@ class MarksViewModel(
 
     fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?) = viewModelScope.launch {
         repository.markSyncedIfUnchanged(id, mcq, written, practical)
+    }
+
+    fun markYearAsUnsynced(yearId: Int) = viewModelScope.launch {
+        repository.markYearAsUnsynced(yearId)
+    }
+
+    private val _syncState = MutableStateFlow(SyncState())
+    val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    private val _skippedImportMessages = MutableStateFlow<Pair<Int, List<String>>?>(null)
+    val skippedImportMessages: StateFlow<Pair<Int, List<String>>?> = _skippedImportMessages.asStateFlow()
+
+    fun clearSyncMessage() {
+        _syncState.value = _syncState.value.copy(message = null)
+    }
+
+    fun clearSkippedImportMessages() {
+        _skippedImportMessages.value = null
+    }
+
+    fun exportSubject(
+        sheetId: String,
+        examPeriod: String,
+        subject: SubjectEntity,
+        filteredStudents: List<StudentEntity>,
+        marks: List<MarkEntity>
+    ) {
+        if (_syncState.value.running) return
+
+        val unsyncedMarks = marks.filter { !it.isSynced }
+        if (unsyncedMarks.isEmpty()) {
+            _syncState.value = SyncState(
+                running = false,
+                subjectId = subject.id,
+                progress = null,
+                message = "No new changes to export."
+            )
+            return
+        }
+
+        val sentMarksByRoll = mutableMapOf<Int, MarkEntity>()
+        val entries = filteredStudents.mapNotNull { student ->
+            val mark = unsyncedMarks.find { it.studentId == student.id }
+            if (mark == null) null
+            else {
+                sentMarksByRoll[student.roll] = mark
+                val values = mutableListOf<Any>()
+                if (subject.mcqMax != null) values.add(mark.mcqMarks ?: "")
+                if (subject.writtenMax != null) values.add(mark.writtenMarks ?: "")
+                if (subject.practicalMax != null) values.add(mark.practicalMarks ?: "")
+                SheetsSyncService.ExportEntry(student.roll, student.name, values)
+            }
+        }
+
+        var componentCount = 0
+        if (subject.mcqMax != null) componentCount++
+        if (subject.writtenMax != null) componentCount++
+        if (subject.practicalMax != null) componentCount++
+
+        val startColumn = if (examPeriod == ExamPeriod.MID_TERM.name) {
+            3
+        } else {
+            3 + componentCount
+        }
+
+        _syncState.value = SyncState(
+            running = true,
+            subjectId = subject.id,
+            progress = Pair(0, entries.size),
+            message = null
+        )
+
+        viewModelScope.launch {
+            val result = try {
+                SheetsSyncService.exportSubjectMarks(
+                    sheetId = sheetId,
+                    tabName = subject.sheetTabName,
+                    startColumn = startColumn,
+                    entries = entries,
+                    onChunkDone = { sent ->
+                        sent.forEach { entry ->
+                            sentMarksByRoll[entry.roll]?.let { mark ->
+                                repository.markSyncedIfUnchanged(
+                                    id = mark.id,
+                                    mcq = mark.mcqMarks,
+                                    written = mark.writtenMarks,
+                                    practical = mark.practicalMarks
+                                )
+                            }
+                        }
+                    },
+                    onProgress = { current, total ->
+                        _syncState.value = _syncState.value.copy(
+                            progress = Pair(current, total)
+                        )
+                    }
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _syncState.value = SyncState()
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+
+            val message = if (result.isSuccess) {
+                "Exported ${result.getOrNull()} students successfully"
+            } else {
+                result.exceptionOrNull()?.message ?: "Export failed"
+            }
+            _syncState.value = SyncState(
+                running = false,
+                subjectId = subject.id,
+                progress = null,
+                message = message
+            )
+        }
+    }
+
+    fun importSubject(
+        sheetId: String,
+        examPeriod: String,
+        subject: SubjectEntity,
+        filteredStudents: List<StudentEntity>,
+        keepUnexported: Boolean
+    ) {
+        if (_syncState.value.running) return
+
+        _skippedImportMessages.value = null
+        _syncState.value = SyncState(
+            running = true,
+            subjectId = subject.id,
+            progress = null,
+            message = null
+        )
+
+        viewModelScope.launch {
+            try {
+                val backupResult = backupManager().autoBackup("before-import")
+                if (backupResult.isFailure) {
+                    _syncState.value = SyncState(
+                        running = false,
+                        subjectId = subject.id,
+                        progress = null,
+                        message = "Automatic backup failed, so nothing was changed: ${backupResult.exceptionOrNull()?.message ?: "Unknown error"}"
+                    )
+                    return@launch
+                }
+
+                val componentCount = listOf(subject.mcqMax, subject.writtenMax, subject.practicalMax).count { it != null }
+                val startColumn = if (examPeriod == ExamPeriod.MID_TERM.name) {
+                    3
+                } else {
+                    3 + componentCount
+                }
+
+                val result = SheetsSyncService.importSubjectMarks(sheetId, subject.sheetTabName, startColumn, componentCount)
+                if (result.isSuccess) {
+                    var updatedCount = 0
+                    var unchangedCount = 0
+                    var skippedCount = 0
+                    val currentMarksByStudent = repository.getMarksForSubjectOnce(subject.id).associateBy { it.studentId }
+                    val marksToSave = mutableListOf<MarkEntity>()
+                    val invalidMessages = mutableListOf<String>()
+
+                    result.getOrNull()?.forEach { entry ->
+                        val student = filteredStudents.find { it.roll == entry.roll }
+                        if (student != null) {
+                            val existingMark = currentMarksByStudent[student.id]
+                            if (keepUnexported && existingMark != null && !existingMark.isSynced) {
+                                skippedCount++
+                                return@forEach
+                            }
+                            var newMcq = existingMark?.mcqMarks
+                            var newWritten = existingMark?.writtenMarks
+                            var newPractical = existingMark?.practicalMarks
+
+                            val invalidByIndex = entry.invalid.groupBy { it.componentIndex }
+                            var idx = 0
+                            if (subject.mcqMax != null) {
+                                val max = subject.mcqMax
+                                invalidByIndex[idx]?.forEach { cell ->
+                                    invalidMessages.add("Roll ${entry.roll} — MCQ: '${cell.raw}' (allowed 0–$max)")
+                                }
+                                entry.values.getOrNull(idx)?.let { value ->
+                                    if (value in 0..max) {
+                                        newMcq = value
+                                    } else {
+                                        invalidMessages.add("Roll ${entry.roll} — MCQ: '$value' (allowed 0–$max)")
+                                    }
+                                }
+                                idx++
+                            }
+                            if (subject.writtenMax != null) {
+                                val max = subject.writtenMax
+                                invalidByIndex[idx]?.forEach { cell ->
+                                    invalidMessages.add("Roll ${entry.roll} — CQ: '${cell.raw}' (allowed 0–$max)")
+                                }
+                                entry.values.getOrNull(idx)?.let { value ->
+                                    if (value in 0..max) {
+                                        newWritten = value
+                                    } else {
+                                        invalidMessages.add("Roll ${entry.roll} — CQ: '$value' (allowed 0–$max)")
+                                    }
+                                }
+                                idx++
+                            }
+                            if (subject.practicalMax != null) {
+                                val max = subject.practicalMax
+                                invalidByIndex[idx]?.forEach { cell ->
+                                    invalidMessages.add("Roll ${entry.roll} — Prac: '${cell.raw}' (allowed 0–$max)")
+                                }
+                                entry.values.getOrNull(idx)?.let { value ->
+                                    if (value in 0..max) {
+                                        newPractical = value
+                                    } else {
+                                        invalidMessages.add("Roll ${entry.roll} — Prac: '$value' (allowed 0–$max)")
+                                    }
+                                }
+                                idx++
+                            }
+                            entry.invalid.filter { it.componentIndex !in 0 until idx }.forEach { cell ->
+                                invalidMessages.add("Roll ${entry.roll} — Column ${cell.componentIndex + 1}: '${cell.raw}'")
+                            }
+
+                            val hasValueChanged = newMcq != existingMark?.mcqMarks ||
+                                newWritten != existingMark?.writtenMarks ||
+                                newPractical != existingMark?.practicalMarks
+                            if (hasValueChanged) {
+                                marksToSave.add(
+                                    MarkEntity(
+                                        id = existingMark?.id ?: 0,
+                                        studentId = student.id,
+                                        subjectId = subject.id,
+                                        mcqMarks = newMcq,
+                                        writtenMarks = newWritten,
+                                        practicalMarks = newPractical,
+                                        isSynced = true
+                                    )
+                                )
+                                updatedCount++
+                            } else {
+                                unchangedCount++
+                            }
+                        }
+                    }
+                    if (marksToSave.isNotEmpty()) {
+                        repository.saveMarks(marksToSave)
+                    }
+                    if (invalidMessages.isNotEmpty()) {
+                        _skippedImportMessages.value = subject.id to invalidMessages
+                    }
+                    val message = if (keepUnexported) {
+                        "Import done: $updatedCount updated, $unchangedCount unchanged, $skippedCount skipped (not exported yet)"
+                    } else {
+                        "Import done: $updatedCount updated, $unchangedCount unchanged"
+                    }
+                    _syncState.value = SyncState(
+                        running = false,
+                        subjectId = subject.id,
+                        progress = null,
+                        message = message
+                    )
+                } else {
+                    _syncState.value = SyncState(
+                        running = false,
+                        subjectId = subject.id,
+                        progress = null,
+                        message = result.exceptionOrNull()?.message ?: "Import failed"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _syncState.value = SyncState()
+                throw e
+            } catch (e: Exception) {
+                _syncState.value = SyncState(
+                    running = false,
+                    subjectId = subject.id,
+                    progress = null,
+                    message = e.message ?: "Import failed"
+                )
+            }
+        }
     }
 
     suspend fun importStudentsFromCsv(

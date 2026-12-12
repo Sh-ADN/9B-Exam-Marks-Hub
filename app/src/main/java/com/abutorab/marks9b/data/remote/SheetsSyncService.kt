@@ -19,81 +19,105 @@ object SheetsSyncService {
     )
 
     suspend fun exportSubjectMarks(
-        sheetId: String, 
-        tabName: String, 
-        startColumn: Int = 3, 
+        sheetId: String,
+        tabName: String,
+        startColumn: Int = 3,
         entries: List<ExportEntry>,
+        onChunkDone: (suspend (sent: List<ExportEntry>) -> Unit)? = null,
         onProgress: ((Int, Int) -> Unit)? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
+        var processedCount = 0
+        val totalCount = entries.size
         try {
-            var processedCount = 0
-            val totalCount = entries.size
-            val chunks = entries.chunked(1)
+            val chunks = entries.chunked(25)
 
             for (chunk in chunks) {
                 val url = URL(ENDPOINT)
                 val connection = url.openConnection() as HttpURLConnection
-                connection.requestMethod = "POST"
-                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                connection.doOutput = true
+                try {
+                    connection.connectTimeout = 20_000
+                    connection.readTimeout = 90_000
+                    connection.requestMethod = "POST"
+                    connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    connection.doOutput = true
 
-                val entriesArray = JSONArray()
-                chunk.forEach { entry ->
-                    val entryObj = JSONObject()
-                    entryObj.put("roll", entry.roll)
-                    entryObj.put("name", entry.name)
-                    val valuesArray = JSONArray()
-                    entry.values.forEach { valuesArray.put(it) }
-                    entryObj.put("values", valuesArray)
-                    entriesArray.put(entryObj)
-                }
+                    val entriesArray = JSONArray()
+                    chunk.forEach { entry ->
+                        val entryObj = JSONObject()
+                        entryObj.put("roll", entry.roll)
+                        entryObj.put("name", entry.name)
+                        val valuesArray = JSONArray()
+                        entry.values.forEach { valuesArray.put(it) }
+                        entryObj.put("values", valuesArray)
+                        entriesArray.put(entryObj)
+                    }
 
-                val requestJson = JSONObject()
-                requestJson.put("secret", BuildConfig.SHEETS_SYNC_SECRET)
-                requestJson.put("spreadsheetId", sheetId)
-                requestJson.put("inputTabName", tabName)
-                requestJson.put("startColumn", startColumn)
-                requestJson.put("entries", entriesArray)
+                    val requestJson = JSONObject()
+                    requestJson.put("secret", BuildConfig.SHEETS_SYNC_SECRET)
+                    requestJson.put("spreadsheetId", sheetId)
+                    requestJson.put("inputTabName", tabName)
+                    requestJson.put("startColumn", startColumn)
+                    requestJson.put("entries", entriesArray)
 
-                OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
-                    writer.write(requestJson.toString())
-                    writer.flush()
-                }
+                    OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
+                        writer.write(requestJson.toString())
+                        writer.flush()
+                    }
 
-                val responseCode = connection.responseCode
-                if (responseCode == HttpURLConnection.HTTP_OK || responseCode == HttpURLConnection.HTTP_MOVED_TEMP || responseCode == HttpURLConnection.HTTP_MOVED_PERM) {
-                    val inputStream = if (responseCode >= 400) connection.errorStream else connection.inputStream
-                    val responseText = inputStream.bufferedReader().use { it.readText() }
-                    val responseJson = JSONObject(responseText)
-                    
-                    if (responseJson.optString("status") == "success") {
-                        processedCount += chunk.size
-                        withContext(Dispatchers.Main) {
-                            onProgress?.invoke(processedCount, totalCount)
+                    val responseCode = connection.responseCode
+                    if (responseCode == HttpURLConnection.HTTP_OK || responseCode == HttpURLConnection.HTTP_MOVED_TEMP || responseCode == HttpURLConnection.HTTP_MOVED_PERM) {
+                        val inputStream = if (responseCode >= 400) connection.errorStream else connection.inputStream
+                        val responseText = inputStream.bufferedReader().use { it.readText() }
+                        val responseJson = JSONObject(responseText)
+
+                        if (responseJson.optString("status") == "success") {
+                            processedCount += chunk.size
+                            withContext(Dispatchers.Main) {
+                                onChunkDone?.invoke(chunk)
+                                onProgress?.invoke(processedCount, totalCount)
+                            }
+                        } else {
+                            val scriptMessage = responseJson.optString("message", "Unknown error from script")
+                            return@withContext Result.failure(
+                                Exception("Exported $processedCount of $totalCount. Stopped: $scriptMessage")
+                            )
                         }
                     } else {
-                        return@withContext Result.failure(Exception(responseJson.optString("message", "Unknown error from script")))
+                        return@withContext Result.failure(
+                            Exception("Exported $processedCount of $totalCount. Stopped: HTTP error code: $responseCode")
+                        )
                     }
-                } else {
-                    return@withContext Result.failure(Exception("HTTP error code: $responseCode"))
+                } finally {
+                    connection.disconnect()
                 }
             }
             Result.success(processedCount)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+            Result.failure(Exception("Exported $processedCount of $totalCount. Stopped: $reason", e))
         }
     }
+
+    data class InvalidCell(
+        val componentIndex: Int,
+        val raw: String
+    )
 
     data class ImportEntry(
         val roll: Int,
         val name: String,
-        val values: List<Int?>
+        val values: List<Int?>,
+        val invalid: List<InvalidCell> = emptyList()
     )
 
     suspend fun importSubjectMarks(sheetId: String, tabName: String, startColumn: Int = 3, componentCount: Int): Result<List<ImportEntry>> = withContext(Dispatchers.IO) {
         try {
             val url = URL(ENDPOINT)
             val connection = url.openConnection() as HttpURLConnection
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 90_000
             connection.requestMethod = "POST"
             connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             connection.doOutput = true
@@ -126,10 +150,52 @@ object SheetsSyncService {
                         val name = entryObj.optString("name")
                         val valuesArray = entryObj.optJSONArray("values") ?: JSONArray()
                         val values = mutableListOf<Int?>()
+                        val invalid = mutableListOf<InvalidCell>()
                         for (j in 0 until valuesArray.length()) {
-                            values.add(if (valuesArray.isNull(j)) null else valuesArray.optDouble(j).toInt())
+                            if (valuesArray.isNull(j)) {
+                                values.add(null)
+                            } else {
+                                when (val cell = valuesArray.opt(j)) {
+                                    is Int -> values.add(cell)
+                                    is Long -> {
+                                        if (cell in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+                                            values.add(cell.toInt())
+                                        } else {
+                                            values.add(null)
+                                            invalid.add(InvalidCell(j, cell.toString()))
+                                        }
+                                    }
+                                    is Number -> {
+                                        val d = cell.toDouble()
+                                        if (d.isFinite() && d % 1.0 == 0.0 && d >= Int.MIN_VALUE.toDouble() && d <= Int.MAX_VALUE.toDouble()) {
+                                            values.add(d.toInt())
+                                        } else {
+                                            values.add(null)
+                                            invalid.add(InvalidCell(j, cell.toString()))
+                                        }
+                                    }
+                                    is String -> {
+                                        val trimmed = cell.trim()
+                                        val parsed = if (trimmed.isNotEmpty() && trimmed.all { it in '0'..'9' }) {
+                                            trimmed.toIntOrNull()
+                                        } else {
+                                            null
+                                        }
+                                        if (parsed != null) {
+                                            values.add(parsed)
+                                        } else {
+                                            values.add(null)
+                                            invalid.add(InvalidCell(j, cell))
+                                        }
+                                    }
+                                    else -> {
+                                        values.add(null)
+                                        invalid.add(InvalidCell(j, cell?.toString() ?: ""))
+                                    }
+                                }
+                            }
                         }
-                        importEntries.add(ImportEntry(roll, name, values))
+                        importEntries.add(ImportEntry(roll, name, values, invalid))
                     }
                     Result.success(importEntries)
                 } else {
@@ -155,6 +221,8 @@ object SheetsSyncService {
         try {
             val url = URL(ENDPOINT)
             val connection = url.openConnection() as HttpURLConnection
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 90_000
             connection.requestMethod = "POST"
             connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             connection.doOutput = true
@@ -197,6 +265,59 @@ object SheetsSyncService {
             } else {
                 Result.failure(Exception("HTTP error code: $responseCode"))
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    data class SheetInfo(
+        val title: String,
+        val tabs: List<String>
+    )
+
+    suspend fun checkSheet(sheetId: String): Result<SheetInfo> = withContext(Dispatchers.IO) {
+        try {
+            val url = URL(ENDPOINT)
+            val connection = url.openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 90_000
+                connection.requestMethod = "POST"
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.doOutput = true
+
+                val requestJson = JSONObject()
+                requestJson.put("secret", BuildConfig.SHEETS_SYNC_SECRET)
+                requestJson.put("action", "check")
+                requestJson.put("spreadsheetId", sheetId)
+
+                OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
+                    writer.write(requestJson.toString())
+                    writer.flush()
+                }
+
+                val responseCode = connection.responseCode
+                if (responseCode == HttpURLConnection.HTTP_OK || responseCode == HttpURLConnection.HTTP_MOVED_TEMP || responseCode == HttpURLConnection.HTTP_MOVED_PERM) {
+                    val inputStream = if (responseCode >= 400) connection.errorStream else connection.inputStream
+                    val responseText = inputStream.bufferedReader().use { it.readText() }
+                    val responseJson = JSONObject(responseText)
+
+                    if (responseJson.optString("status") == "success") {
+                        val title = responseJson.optString("title")
+                        val tabsArray = responseJson.optJSONArray("tabs") ?: JSONArray()
+                        val tabs = List(tabsArray.length()) { index -> tabsArray.optString(index) }
+                        Result.success(SheetInfo(title = title, tabs = tabs))
+                    } else {
+                        Result.failure(Exception(responseJson.optString("message", "Unknown error from script")))
+                    }
+                } else {
+                    Result.failure(Exception("HTTP error code: $responseCode"))
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

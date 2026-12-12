@@ -6,17 +6,38 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.abutorab.marks9b.data.local.entity.SubjectCatalog
 import com.abutorab.marks9b.data.local.entity.YearEntity
+import com.abutorab.marks9b.data.remote.SheetsSyncService
 import com.abutorab.marks9b.ui.MarksViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+private sealed interface SheetCheckConfirm {
+    val sheetId: String
+
+    data class Verified(
+        override val sheetId: String,
+        val info: SheetsSyncService.SheetInfo
+    ) : SheetCheckConfirm
+
+    data class Failed(
+        override val sheetId: String,
+        val errorMessage: String
+    ) : SheetCheckConfirm
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -27,6 +48,7 @@ fun YearListScreen(
     val years by viewModel.getAllYears().collectAsStateWithLifecycle(initialValue = emptyList())
     var showAddDialog by remember { mutableStateOf(false) }
     var yearToEdit by remember { mutableStateOf<YearEntity?>(null) }
+    var yearIdPendingUnsyncPrompt by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -51,9 +73,9 @@ fun YearListScreen(
         if (years.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = androidx.compose.ui.Alignment.Center
+                contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Default.DateRange,
                         contentDescription = "No years",
@@ -85,7 +107,7 @@ fun YearListScreen(
                         item = year,
                         confirmTitle = "Delete year?",
                         confirmMessage = "Delete '${year.label}' with all its terms, students and marks? You can tap Undo right after.",
-                        onDelete = { 
+                        onDelete = {
                             coroutineScope.launch {
                                 val deleteResult = viewModel.snapshotAndDeleteYear(it)
                                 if (deleteResult.isFailure) {
@@ -113,13 +135,13 @@ fun YearListScreen(
                         ) {
                             Row(
                                 modifier = Modifier.padding(16.dp),
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.CircleShape),
-                                    contentAlignment = androidx.compose.ui.Alignment.Center
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DateRange,
@@ -141,89 +163,291 @@ fun YearListScreen(
         }
 
         if (showAddDialog) {
-            var label by remember { mutableStateOf("") }
-            var sheetUrl by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showAddDialog = false },
-                title = { Text("Add Year") },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = { label = it },
-                            label = { Text("Year (e.g. 2026)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = sheetUrl,
-                            onValueChange = { sheetUrl = it },
-                            label = { Text("Google Sheet URL (optional)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+            YearDialog(
+                existingYear = null,
+                viewModel = viewModel,
+                onDismiss = { showAddDialog = false },
+                onSaved = { showAddDialog = false }
+            )
+        }
+
+        val editingYear = yearToEdit
+        if (editingYear != null) {
+            YearDialog(
+                existingYear = editingYear,
+                viewModel = viewModel,
+                onDismiss = { yearToEdit = null },
+                onSaved = { promptUnsync ->
+                    yearToEdit = null
+                    if (promptUnsync) {
+                        yearIdPendingUnsyncPrompt = editingYear.id
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        if (label.isNotBlank()) {
-                            val sheetId = extractSheetId(sheetUrl)
-                            viewModel.insertYear(label, sheetId)
-                            showAddDialog = false
-                        }
-                    }) {
-                        Text("Add")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
                 }
             )
         }
 
-        if (yearToEdit != null) {
-            var label by remember { mutableStateOf(yearToEdit!!.label) }
-            var sheetUrl by remember { mutableStateOf(yearToEdit!!.sheetId?.let { "https://docs.google.com/spreadsheets/d/$it/edit" } ?: "") }
+        val pendingUnsyncYearId = yearIdPendingUnsyncPrompt
+        if (pendingUnsyncYearId != null) {
             AlertDialog(
-                onDismissRequest = { yearToEdit = null },
-                title = { Text("Edit Year") },
+                onDismissRequest = { yearIdPendingUnsyncPrompt = null },
+                title = { Text("Mark year as not exported?") },
                 text = {
-                    Column {
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = { label = it },
-                            label = { Text("Year") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = sheetUrl,
-                            onValueChange = { sheetUrl = it },
-                            label = { Text("Google Sheet URL (optional)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    Text("Mark all marks in this year as NOT exported, so they are sent to the new sheet?")
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (label.isNotBlank()) {
-                            val sheetId = extractSheetId(sheetUrl)
-                            viewModel.updateYear(yearToEdit!!.copy(label = label, sheetId = sheetId))
-                            yearToEdit = null
-                        }
-                    }) {
-                        Text("Save")
+                    TextButton(
+                        onClick = {
+                            viewModel.markYearAsUnsynced(pendingUnsyncYearId)
+                            yearIdPendingUnsyncPrompt = null
+                        },
+                        modifier = Modifier.testTag("unsync_year_confirm_button")
+                    ) {
+                        Text("Yes, mark as not exported")
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { yearToEdit = null }) { Text("Cancel") }
+                    TextButton(
+                        onClick = { yearIdPendingUnsyncPrompt = null },
+                        modifier = Modifier.testTag("unsync_year_keep_button")
+                    ) {
+                        Text("No, keep as is")
+                    }
                 }
             )
         }
     }
 }
 
+@Composable
+private fun YearDialog(
+    existingYear: YearEntity?,
+    viewModel: MarksViewModel,
+    onDismiss: () -> Unit,
+    onSaved: (promptUnsync: Boolean) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    var label by remember(existingYear?.id) { mutableStateOf(existingYear?.label ?: "") }
+    var sheetUrl by remember(existingYear?.id) {
+        mutableStateOf(existingYear?.sheetId?.let { "https://docs.google.com/spreadsheets/d/$it/edit" } ?: "")
+    }
+    var sheetUrlError by remember(existingYear?.id) { mutableStateOf<String?>(null) }
+    var isChecking by remember(existingYear?.id) { mutableStateOf(false) }
+    var confirmState by remember(existingYear?.id) { mutableStateOf<SheetCheckConfirm?>(null) }
+
+    fun commitSave(confirmedSheetId: String?) {
+        if (existingYear == null) {
+            viewModel.insertYear(label, confirmedSheetId)
+            onSaved(false)
+        } else {
+            coroutineScope.launch {
+                val switchedFromDifferentSheet = existingYear.sheetId != null &&
+                    confirmedSheetId != null &&
+                    confirmedSheetId != existingYear.sheetId
+                val hasMarks = if (switchedFromDifferentSheet) {
+                    val terms = viewModel.getTermsForYear(existingYear.id).first()
+                    terms.any { term ->
+                        viewModel.getMarksForTerm(term.id).first().isNotEmpty()
+                    }
+                } else {
+                    false
+                }
+                viewModel.updateYear(existingYear.copy(label = label, sheetId = confirmedSheetId))
+                onSaved(switchedFromDifferentSheet && hasMarks)
+            }
+        }
+    }
+
+    val currentConfirm = confirmState
+    if (currentConfirm != null) {
+        when (currentConfirm) {
+            is SheetCheckConfirm.Verified -> {
+                val expectedSubjectTabs = remember { SubjectCatalog.subjects.map { it.sheetTabName } }
+                val actualTabs = remember(currentConfirm.info.tabs) { currentConfirm.info.tabs.toSet() }
+                val foundSubjectCount = expectedSubjectTabs.count { it in actualTabs }
+                val hasTabulation = "Tabulation_Sheet" in actualTabs
+                val allExpectedTabs = remember { expectedSubjectTabs + "Tabulation_Sheet" }
+                val missingTabs = remember(actualTabs) { allExpectedTabs.filter { it !in actualTabs } }
+                val noneFound = foundSubjectCount == 0 && !hasTabulation
+
+                AlertDialog(
+                    onDismissRequest = { confirmState = null },
+                    title = { Text("Link this year to '${currentConfirm.info.title}'?") },
+                    text = {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Subject tabs found: $foundSubjectCount of ${expectedSubjectTabs.size}")
+                            Text("Tabulation_Sheet: ${if (hasTabulation) "found" else "missing"}")
+                            if (missingTabs.isNotEmpty()) {
+                                val listed = missingTabs.take(8).joinToString(", ")
+                                val extra = if (missingTabs.size > 8) " …and ${missingTabs.size - 8} more" else ""
+                                Text(
+                                    text = "Missing tabs: $listed$extra",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (noneFound) {
+                                Text(
+                                    text = "This doesn't look like a marks sheet.",
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (!noneFound) {
+                            TextButton(
+                                onClick = {
+                                    val targetId = currentConfirm.sheetId
+                                    confirmState = null
+                                    commitSave(targetId)
+                                },
+                                modifier = Modifier.testTag("confirm_link_sheet_button")
+                            ) {
+                                Text("Link")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { confirmState = null },
+                            modifier = Modifier.testTag("cancel_link_sheet_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            is SheetCheckConfirm.Failed -> {
+                AlertDialog(
+                    onDismissRequest = { confirmState = null },
+                    title = { Text("Could not check Google Sheet") },
+                    text = {
+                        Text(currentConfirm.errorMessage)
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val targetId = currentConfirm.sheetId
+                                confirmState = null
+                                commitSave(targetId)
+                            },
+                            modifier = Modifier.testTag("save_sheet_anyway_button")
+                        ) {
+                            Text("Save anyway")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { confirmState = null },
+                            modifier = Modifier.testTag("cancel_failed_sheet_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+        }
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isChecking) onDismiss() },
+        title = { Text(if (existingYear == null) "Add Year" else "Edit Year") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    enabled = !isChecking,
+                    label = { Text(if (existingYear == null) "Year (e.g. 2026)" else "Year") },
+                    modifier = Modifier.fillMaxWidth().testTag("year_label_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = sheetUrl,
+                    onValueChange = {
+                        sheetUrl = it
+                        sheetUrlError = null
+                    },
+                    enabled = !isChecking,
+                    isError = sheetUrlError != null,
+                    supportingText = sheetUrlError?.let { errorMsg ->
+                        { Text(errorMsg) }
+                    },
+                    label = { Text("Google Sheet URL (optional)") },
+                    modifier = Modifier.fillMaxWidth().testTag("year_sheet_url_input")
+                )
+                if (isChecking) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Checking Google Sheet...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isChecking,
+                onClick = {
+                    if (label.isNotBlank()) {
+                        if (sheetUrl.isBlank()) {
+                            commitSave(null)
+                        } else {
+                            val extractedId = extractSheetId(sheetUrl)
+                            if (extractedId == null) {
+                                sheetUrlError = "This doesn't look like a Google Sheets link"
+                            } else if (extractedId == existingYear?.sheetId) {
+                                commitSave(extractedId)
+                            } else {
+                                isChecking = true
+                                coroutineScope.launch {
+                                    val checkResult = SheetsSyncService.checkSheet(extractedId)
+                                    isChecking = false
+                                    confirmState = if (checkResult.isSuccess) {
+                                        SheetCheckConfirm.Verified(extractedId, checkResult.getOrThrow())
+                                    } else {
+                                        SheetCheckConfirm.Failed(
+                                            extractedId,
+                                            checkResult.exceptionOrNull()?.message ?: "Could not reach Google Sheet."
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("year_save_button")
+            ) {
+                Text(if (existingYear == null) "Add" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isChecking,
+                onClick = onDismiss,
+                modifier = Modifier.testTag("year_cancel_button")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+private val SHEET_ID_REGEX = Regex("^[A-Za-z0-9_-]{20,}$")
+private val SHEET_URL_REGEX = Regex("/spreadsheets/d/([A-Za-z0-9_-]{20,})(?:[/?#]|$)")
+
 fun extractSheetId(url: String): String? {
-    if (url.isBlank()) return null
-    if (!url.contains("/d/")) return url.trim() // User might have pasted just the ID
-    return url.substringAfter("/d/").substringBefore("/").takeIf { it.isNotBlank() }
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return null
+    if (SHEET_ID_REGEX.matches(trimmed)) return trimmed
+    return SHEET_URL_REGEX.find(trimmed)?.groupValues?.get(1)
 }

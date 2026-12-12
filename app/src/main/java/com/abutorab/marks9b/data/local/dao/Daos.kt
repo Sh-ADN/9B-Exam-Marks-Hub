@@ -131,4 +131,7 @@ interface MarkDao {
 
     @Query("UPDATE marks SET isSynced = 1 WHERE id = :id AND mcqMarks IS :mcq AND writtenMarks IS :written AND practicalMarks IS :practical")
     suspend fun markSyncedIfUnchanged(id: Int, mcq: Int?, written: Int?, practical: Int?): Int
+
+    @Query("UPDATE marks SET isSynced = 0 WHERE subjectId IN (SELECT s.id FROM subjects s INNER JOIN terms t ON s.termId = t.id WHERE t.yearId = :yearId)")
+    suspend fun markYearAsUnsynced(yearId: Int)
 }
