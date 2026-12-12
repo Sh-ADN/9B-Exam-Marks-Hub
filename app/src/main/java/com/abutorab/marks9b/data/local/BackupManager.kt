@@ -44,8 +44,70 @@ data class AutoBackupInfo(
     val fileName: String,
     val displayDate: String,
     val reason: String,
-    val sortTimestampMillis: Long
+    val sortTimestampMillis: Long,
+    val rawReason: String? = null
 )
+
+internal data class BackupRetentionEntry(
+    val fileName: String,
+    val timestampMillis: Long,
+    val reason: String?
+)
+
+internal fun selectAutoBackupsToDelete(
+    entries: List<BackupRetentionEntry>,
+    newestKeepCount: Int,
+    protectedDays: Int,
+    zone: ZoneId,
+    protectedFileName: String?
+): Set<String> {
+    if (entries.isEmpty()) return emptySet()
+
+    val kept = HashSet<String>()
+
+    // Rule A: keep the newestKeepCount newest backups (newest by timestamp, ties broken by larger fileName)
+    entries.sortedWith(
+        compareByDescending<BackupRetentionEntry> { it.timestampMillis }
+            .thenByDescending { it.fileName }
+    ).take(newestKeepCount.coerceAtLeast(0))
+        .forEach { kept.add(it.fileName) }
+
+    // Rule B: keep the earliest backup of each of the protectedDays most recent calendar days present
+    val byDate = entries.groupBy { entry ->
+        Instant.ofEpochMilli(entry.timestampMillis).atZone(zone).toLocalDate()
+    }
+    byDate.keys.sortedDescending()
+        .take(protectedDays.coerceAtLeast(0))
+        .forEach { date ->
+            byDate[date]
+                ?.minWithOrNull(
+                    compareBy<BackupRetentionEntry> { it.timestampMillis }
+                        .thenBy { it.fileName }
+                )
+                ?.let { kept.add(it.fileName) }
+        }
+
+    // Rule C: keep the newest backup for each non-null reason
+    entries.filter { it.reason != null }
+        .groupBy { it.reason!! }
+        .values
+        .forEach { group ->
+            group.maxWithOrNull(
+                compareBy<BackupRetentionEntry> { it.timestampMillis }
+                    .thenBy { it.fileName }
+            )?.let { kept.add(it.fileName) }
+        }
+
+    // Rule D: never delete protectedFileName
+    if (protectedFileName != null) {
+        kept.add(protectedFileName)
+    }
+
+    return entries.asSequence()
+        .map { it.fileName }
+        .filterNot { it in kept }
+        .toSet()
+}
 
 sealed class RestoreResult {
     data class Success(val counts: BackupCounts) : RestoreResult()
@@ -75,7 +137,8 @@ class BackupManager(context: Context) {
         const val FORMAT_VERSION = 1
         const val EXPECTED_DB_VERSION = 7
         private const val AUTO_BACKUP_DIR = "auto_backups"
-        private const val MAX_AUTO_BACKUPS = 20
+        private const val RECENT_BACKUPS_TO_KEEP = 12
+        private const val DAYS_TO_PROTECT = 7
 
         private val SUGGESTED_NAME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
         private val AUTO_BACKUP_TS_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss")
@@ -297,17 +360,25 @@ class BackupManager(context: Context) {
 
     private fun pruneOldAutoBackups(dir: File, keepFile: File) {
         val existing = listAutoBackupsInternal(dir)
-        if (existing.size <= MAX_AUTO_BACKUPS) return
-        val othersOldestFirst = existing
-            .filter { it.file.absolutePath != keepFile.absolutePath }
-            .reversed()
-        var toDeleteCount = existing.size - MAX_AUTO_BACKUPS
-        for (entry in othersOldestFirst) {
-            if (toDeleteCount <= 0) break
-            if (runCatching { entry.file.delete() }
+        val entries = existing.map {
+            BackupRetentionEntry(
+                fileName = it.fileName,
+                timestampMillis = it.sortTimestampMillis,
+                reason = it.rawReason
+            )
+        }
+        val toDelete = selectAutoBackupsToDelete(
+            entries = entries,
+            newestKeepCount = RECENT_BACKUPS_TO_KEEP,
+            protectedDays = DAYS_TO_PROTECT,
+            zone = ZoneId.systemDefault(),
+            protectedFileName = keepFile.name
+        )
+        if (toDelete.isEmpty()) return
+        for (entry in existing) {
+            if (entry.fileName in toDelete) {
+                runCatching { entry.file.delete() }
                     .onFailure { ErrorLog.log("Backup", "Failed to prune old backup ${entry.file.name}", it) }
-                    .getOrDefault(false)) {
-                toDeleteCount--
             }
         }
     }
@@ -349,7 +420,8 @@ class BackupManager(context: Context) {
                     fileName = file.name,
                     displayDate = displayDate,
                     reason = formatReason(rawReason),
-                    sortTimestampMillis = millis
+                    sortTimestampMillis = millis,
+                    rawReason = rawReason
                 )
             } else {
                 val fallbackDate = LocalDateTime.ofInstant(
