@@ -496,4 +496,18 @@ class TabulationEngineTest {
         assertEquals(16.5, ict.total, 0.0001)
         assertEquals("D", ict.letterGrade)
     }
+
+    @Test
+    fun testC7_combinedGpaRoundedToTwoDecimals() {
+        val result = computeCombinedSingle(
+            midOverrides = mapOf("Mathematics" to MarkTriple(10, 23, null)),
+            annualOverrides = mapOf("Mathematics" to MarkTriple(10, 23, null))
+        )
+        val math = result.combinedSubjectByRole("MATH")
+        assertEquals(33.0, math.total, 0.0001)
+        assertEquals("D", math.letterGrade)
+        assertEquals(0, result.failedCount)
+        assertEquals(4.89, result.gpa!!, 1e-9)
+        assertEquals("A", result.letterGrade)
+    }
 }

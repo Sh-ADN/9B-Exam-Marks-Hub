@@ -544,7 +544,8 @@ object TabulationEngine {
             val gpSum = individualGPs.sum() + banglaGP + engGP + optionalBonusGP
 
             val gpa: Double? = if (grandTotal == 0.0) null else {
-                if (failedCount > 0) 0.0 else min(5.0, gpSum / 9.0)
+                val raw = if (failedCount > 0) 0.0 else min(5.0, gpSum / 9.0)
+                round(raw * 100.0) / 100.0
             }
 
             val overallLg = when {
